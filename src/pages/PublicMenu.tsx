@@ -1070,6 +1070,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { cn } from '@/lib/utils';
 import { getMenuThemePreset, hexToRgbTuple, normalizeMenuColor } from '@/lib/menuAppearance';
+import { fitUrl, thumbUrl } from '@/lib/images';
 import { computeVariantPrice, formatPrice, getDefaultSelection, getPriceRange, getReplaceGroup, groupKey, optionKey } from '@/lib/variants';
 
 interface GroupedCategory {
@@ -1728,7 +1729,7 @@ const filteredItems = menuData.menu.filter(item => {
         {restaurant.banner && (
           <div className="relative h-36 w-full overflow-hidden sm:h-52">
             <img
-              src={restaurant.banner}
+              src={fitUrl(restaurant.banner, 1600)}
               alt={`${restaurant.name} banner`}
               className="h-full w-full object-cover"
               loading="lazy"
@@ -1771,7 +1772,7 @@ const filteredItems = menuData.menu.filter(item => {
                 title={`${restaurant.name} logo`}
               >
                 <img
-                  src={restaurant.logo}
+                  src={fitUrl(restaurant.logo, 400)}
                   alt={`${restaurant.name} logo`}
                   className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                   loading="lazy"
@@ -2210,7 +2211,7 @@ const filteredItems = menuData.menu.filter(item => {
                       <div className="min-w-0 flex-1 pr-3">
                         <div className="flex items-center gap-2">
                           {cat.image && (
-                            <img src={cat.image} alt={cat.name} className="h-8 w-8 flex-shrink-0 rounded-2xl object-cover ring-1 ring-[var(--menu-border)] transition-transform duration-200 group-hover:scale-[1.02]" />
+                            <img src={thumbUrl(cat.image, 48)} loading="lazy" decoding="async" alt={cat.name} className="h-8 w-8 flex-shrink-0 rounded-2xl object-cover ring-1 ring-[var(--menu-border)] transition-transform duration-200 group-hover:scale-[1.02]" />
                           )}
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-[0.84rem] font-semibold tracking-[-0.01em]">{cat.name}</p>
@@ -2295,7 +2296,7 @@ const filteredItems = menuData.menu.filter(item => {
                             >
                               <div className="flex min-w-0 items-center gap-2">
                                 {subCat.image && (
-                                  <img src={subCat.image} alt={subCat.name} className="h-6 w-6 flex-shrink-0 rounded-xl object-cover ring-1 ring-[var(--menu-border)] transition-transform duration-200 group-hover:scale-[1.02]" />
+                                  <img src={thumbUrl(subCat.image, 48)} loading="lazy" decoding="async" alt={subCat.name} className="h-6 w-6 flex-shrink-0 rounded-xl object-cover ring-1 ring-[var(--menu-border)] transition-transform duration-200 group-hover:scale-[1.02]" />
                                 )}
                                 <span className="truncate text-[0.82rem] font-medium tracking-[-0.01em]">{subCat.name}</span>
                               </div>
@@ -2367,7 +2368,9 @@ const filteredItems = menuData.menu.filter(item => {
               <div className={cn("mb-5 flex items-center pb-3", mainCatImage ? "gap-3" : "gap-0")}> 
                 {mainCatImage && (
                   <img 
-                    src={mainCatImage} 
+                    loading="lazy"
+                    decoding="async"
+                    src={thumbUrl(mainCatImage, 48)}
                     alt={mainCat.name}
                     className="h-12 w-12 rounded-2xl object-cover shadow-[0_12px_28px_rgba(34,26,17,0.10)] ring-1 ring-[var(--menu-border)]"
                   />
@@ -2391,7 +2394,9 @@ const filteredItems = menuData.menu.filter(item => {
                   <div className={cn("mb-3 flex items-center", subCatImage ? "gap-2" : "gap-0")}> 
                     {subCatImage && (
                       <img 
-                        src={subCatImage} 
+                        loading="lazy"
+                        decoding="async"
+                        src={thumbUrl(subCatImage, 48)}
                         alt={subCat.name}
                         className="h-6 w-6 rounded-md object-cover ring-1 ring-[var(--menu-border)]"
                       />
@@ -2416,7 +2421,9 @@ const filteredItems = menuData.menu.filter(item => {
                       >
                         {item.image && (
                           <img
-                            src={item.image}
+                            loading="lazy"
+                            decoding="async"
+                            src={thumbUrl(item.image, 96)}
                             alt={item.name}
                             className="h-24 w-24 flex-shrink-0 cursor-pointer rounded-2xl object-cover transition-transform active:scale-95"
                             onClick={(e) => {
@@ -2585,7 +2592,7 @@ const filteredItems = menuData.menu.filter(item => {
 
               {selectedItem.image && (
                 <img
-                  src={selectedItem.image}
+                  src={fitUrl(selectedItem.image, 1000)}
                   alt={selectedItem.name}
                   className="h-56 w-full object-cover sm:h-64"
                   onClick={() => setLightboxImage(selectedItem.image!)}
@@ -2736,7 +2743,7 @@ const filteredItems = menuData.menu.filter(item => {
             <X className="h-6 w-6" />
           </button>
           <img
-            src={lightboxImage}
+            src={fitUrl(lightboxImage, 1600)}
             alt="Full view"
             className="max-h-[85vh] max-w-full rounded-2xl object-contain shadow-[0_28px_80px_rgba(0,0,0,0.45)]"
             onClick={(e) => e.stopPropagation()}
