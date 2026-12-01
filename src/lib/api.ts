@@ -7,8 +7,8 @@
 // const BASE_URL = 'https://54c2-36-255-170-81.ngrok-free.app';
 
 // PROD BACKEND LINK(prod branch)
-const API_BASE = 'https://oneqr-13ej.onrender.com/api';
-const BASE_URL = 'https://oneqr-13ej.onrender.com';
+const API_BASE = 'https://oneqr.onvoroa.com/api';
+const BASE_URL = 'https://oneqr.onvoroa.com';
 
 
 export const getResolvedApiBase = () => API_BASE;
