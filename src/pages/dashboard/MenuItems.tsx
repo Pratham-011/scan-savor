@@ -425,6 +425,15 @@ export default function MenuItems() {
     }
   };
 
+  // Saving an item cannot change categories, tags or add-ons, so only the item list is reloaded.
+  const refreshItems = async () => {
+    try {
+      setItems(await menuItemApi.getAll());
+    } catch (error) {
+      toast({ title: 'Failed to load menu items', variant: 'destructive' });
+    }
+  };
+
   const handleSubmit = async () => {
     const variantError = validateVariantGroups(formData.variantGroups);
     if (variantError) {
@@ -463,7 +472,7 @@ export default function MenuItems() {
       setDialogOpen(false);
       setEditingItem(null);
       setFormData(emptyForm);
-      fetchData();
+      refreshItems();
     } catch (error) {
       toast({
         title: 'Failed to save item',
