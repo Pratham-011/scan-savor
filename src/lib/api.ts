@@ -1,3 +1,4 @@
+import { fetchJsonWithRetry } from './fetchRetry';
 // LOCAL DEV BACKEND LINK
 // const API_BASE = 'http://localhost:5001/api';
 // const BASE_URL = 'http://localhost:5001';
@@ -384,7 +385,7 @@ export const publicMenuApi = {
     const url = `${publicMenuApi.getPublicApiOrigin()}/api/public-menu/${slug}/settings`;
 
 
-    const res = await fetch(url, {
+    const res = await fetchJsonWithRetry(url, {
       headers: { Accept: 'application/json' },
     });
 
@@ -412,7 +413,7 @@ export const publicMenuApi = {
     const url = `${publicMenuApi.getPublicApiOrigin()}/api/public-menu/${slug}${source ? `?source=${encodeURIComponent(source)}` : ''}`;
  
 
-    const res = await fetch(url, {
+    const res = await fetchJsonWithRetry(url, {
       headers: {
         Accept: 'application/json',
       },
