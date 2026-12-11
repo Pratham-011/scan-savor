@@ -1,9 +1,13 @@
 /**
  * Checkout: order type, customer details (checked here and again on the server), payment choice.
- * Dine-in is only offered when the menu was opened from a table QR.
+ * Details asked per type:
+ *  - dine-in: table number (unless it came from a table QR) and name; no order code
+ *  - takeaway: name and mobile number
+ *  - delivery: name, mobile number, address and PIN code
  */
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { Bike, Loader2, ShoppingBag, UtensilsCrossed, Wallet, Smartphone } from 'lucide-react';
+import { Loader2, UtensilsCrossed, Wallet, Smartphone } from 'lucide-react';
+import { availableOrderTypes, ORDER_TYPE_CHOICE } from './OrderTypePicker';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,6 +31,8 @@ interface Props {
   settings: OrderingSettings;
   tableCode: string;      // set when the menu was opened from a table QR
   tableLabel: string;
+  type: OrderType | null;  // chosen when the menu opened; can be changed here
+  onTypeChange: (type: OrderType) => void;
   lines: CheckoutLine[];
   subtotal: number;
   style?: CSSProperties;
@@ -43,18 +49,17 @@ const normalizePhone = (raw: string) => {
   return /^[6-9]\d{9}$/.test(d) ? d : null;
 };
 
-type Errors = Partial<Record<'type' | 'name' | 'phone' | 'address' | 'pincode' | 'payment' | 'form', string>>;
+type Errors = Partial<Record<'type' | 'table' | 'name' | 'phone' | 'address' | 'pincode' | 'payment' | 'form', string>>;
 
-export default function CheckoutSheet({ open, onOpenChange, slug, settings, tableCode, tableLabel, lines, subtotal, style, onPlaced }: Props) {
-  const types = useMemo<OrderType[]>(() => {
-    if (tableCode) return settings.dineIn?.enabled !== false ? ['dine_in'] : [];
-    const t: OrderType[] = [];
-    if (settings.takeaway?.enabled !== false) t.push('takeaway');
-    if (settings.delivery?.enabled) t.push('delivery');
-    return t;
-  }, [settings, tableCode]);
+const TABLE_RX = /^[\p{L}\p{N}][\p{L}\p{N} #./-]{0,19}$/u;
 
-  const [type, setType] = useState<OrderType>(types[0] || 'takeaway');
+export default function CheckoutSheet({ open, onOpenChange, slug, settings, tableCode, tableLabel, type: chosenType, onTypeChange, lines, subtotal, style, onPlaced }: Props) {
+  const types = useMemo<OrderType[]>(() => availableOrderTypes(settings, tableCode), [settings, tableCode]);
+  // With one possible type there is nothing to choose.
+  const type: OrderType | null = chosenType && types.includes(chosenType) ? chosenType : types.length === 1 ? types[0] : null;
+  const setType = (t: OrderType) => { onTypeChange(t); setErrors((e) => ({ ...e, type: undefined, form: undefined })); };
+
+  const [tableNumber, setTableNumber] = useState('');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [line, setLine] = useState('');
@@ -78,10 +83,6 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
     } catch { /* storage not available */ }
   }, []);
 
-  useEffect(() => {
-    if (!types.includes(type) && types[0]) setType(types[0]);
-  }, [types, type]);
-
   const fee = type === 'delivery' ? Number(settings.delivery?.fee) || 0 : 0;
   const total = subtotal + fee;
   const minOrder = type === 'delivery' ? Number(settings.delivery?.minOrder) || 0 : 0;
@@ -101,9 +102,19 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
 
   const validate = (): Errors => {
     const e: Errors = {};
+    if (!type) {
+      e.type = 'Please choose dine-in, takeaway or delivery.';
+      return e;
+    }
+    const typedTable = type === 'dine_in' && !tableCode;
+    if (typedTable) {
+      const t = tableNumber.trim();
+      if (!t) e.table = 'Please enter your table number.';
+      else if (!TABLE_RX.test(t)) e.table = 'Please enter a valid table number.';
+    }
     const needsContact = type !== 'dine_in';
     const n = name.trim().replace(/\s+/g, ' ');
-    if (needsContact && !n) e.name = 'Please enter your name.';
+    if ((needsContact || typedTable) && !n) e.name = 'Please enter your name.';
     else if (n && !NAME_RX.test(n)) e.name = 'Please enter a valid name (letters only).';
     if (needsContact && !phone.trim()) e.phone = 'Please enter your mobile number.';
     else if (phone.trim() && !normalizePhone(phone)) e.phone = 'Please enter a valid 10-digit mobile number.';
@@ -119,12 +130,13 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
   const placeOrder = async () => {
     const e = validate();
     setErrors(e);
-    if (Object.keys(e).length) return;
+    if (Object.keys(e).length || !type) return;
     setBusy(true);
     try {
       const data: PlaceOrderData = {
         type,
-        tableCode: type === 'dine_in' ? tableCode : undefined,
+        tableCode: type === 'dine_in' && tableCode ? tableCode : undefined,
+        tableNumber: type === 'dine_in' && !tableCode ? tableNumber.trim() : undefined,
         customer: {
           name: name.trim(),
           phone: phone.trim(),
@@ -143,7 +155,7 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
     } catch (err) {
       if (err instanceof OrderApiError) {
         const field = (err.field || 'form') as keyof Errors;
-        setErrors({ [['name', 'phone', 'address', 'pincode', 'payment', 'type'].includes(field) ? field : 'form']: err.message });
+        setErrors({ [['table', 'name', 'phone', 'address', 'pincode', 'payment', 'type'].includes(field) ? field : 'form']: err.message });
       } else {
         setErrors({ form: 'Could not place the order. Please try again.' });
       }
@@ -152,21 +164,32 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
     }
   };
 
-  const typeButton = (t: OrderType, Icon: typeof Bike, label: string, sub: string) => (
-    <button
-      key={t}
-      type="button"
-      onClick={() => setType(t)}
-      className={cn(
-        'flex flex-1 flex-col items-center gap-1 rounded-2xl border px-3 py-3 text-center transition-colors',
-        type === t ? 'border-[var(--menu-primary)] bg-[var(--menu-soft)]' : 'border-[var(--menu-border)] bg-[var(--menu-surface)]'
-      )}
-    >
-      <Icon className="h-5 w-5 text-[var(--menu-primary)]" />
-      <span className="text-sm font-semibold text-[var(--menu-text)]">{label}</span>
-      <span className="text-[11px] text-[var(--menu-muted)]">{sub}</span>
-    </button>
-  );
+  const typeSub = (t: OrderType) => {
+    if (t === 'dine_in') return 'At your table';
+    if (t === 'takeaway') return 'At the counter';
+    const f = Number(settings.delivery?.fee) || 0;
+    return f > 0 ? `Fee ${rupees(f)}` : 'Free delivery';
+  };
+  const typeButton = (t: OrderType) => {
+    const { label, icon: Icon } = ORDER_TYPE_CHOICE[t];
+    return (
+      <button
+        key={t}
+        type="button"
+        data-testid={`checkout-type-${t}`}
+        onClick={() => setType(t)}
+        className={cn(
+          'flex flex-1 flex-col items-center gap-1 rounded-2xl border px-2 py-3 text-center transition-colors',
+          type === t ? 'border-[var(--menu-primary)] bg-[var(--menu-soft)]' : 'border-[var(--menu-border)] bg-[var(--menu-surface)]'
+        )}
+      >
+        <Icon className="h-5 w-5 text-[var(--menu-primary)]" />
+        <span className="text-sm font-semibold text-[var(--menu-text)]">{label}</span>
+        <span className="text-[11px] text-[var(--menu-muted)]">{typeSub(t)}</span>
+      </button>
+    );
+  };
+  const typedTable = type === 'dine_in' && !tableCode;
 
   const clearError = (k: keyof Errors) => setErrors((e) => (e[k] ? { ...e, [k]: undefined } : e));
   const field = 'border-[var(--menu-border)] bg-[var(--menu-surface)] text-[var(--menu-text)] placeholder:text-[var(--menu-muted)]';
@@ -183,7 +206,7 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
           ) : (
             <>
               {/* Order type */}
-              {type === 'dine_in' ? (
+              {tableCode ? (
                 <div className="flex items-center gap-3 rounded-2xl border border-[var(--menu-primary)] bg-[var(--menu-soft)] p-4">
                   <UtensilsCrossed className="h-5 w-5 text-[var(--menu-primary)]" />
                   <div>
@@ -194,27 +217,32 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
               ) : (
                 <div>
                   <p className="mb-2 text-sm font-semibold">How do you want your order?</p>
-                  <div className="flex gap-2">
-                    {types.includes('takeaway') && typeButton('takeaway', ShoppingBag, 'Takeaway', 'Collect at the counter')}
-                    {types.includes('delivery') && typeButton('delivery', Bike, 'Delivery', fee > 0 ? `Delivery fee ${rupees(fee)}` : 'Free delivery')}
-                  </div>
+                  <div className="flex gap-2">{types.map(typeButton)}</div>
+                  {err('type')}
                   {type === 'delivery' && settings.delivery?.areaNote && (
                     <p className="mt-2 text-xs text-[var(--menu-muted)]">Delivery area: {settings.delivery.areaNote}</p>
                   )}
                 </div>
               )}
 
-              {/* Details */}
+              {/* Details: only what the chosen type needs */}
+              {type && (
               <div className="space-y-3">
-                <p className="text-sm font-semibold">{type === 'dine_in' ? 'Your details (optional)' : 'Your details'}</p>
+                <p className="text-sm font-semibold">{type === 'dine_in' && tableCode ? 'Your details (optional)' : 'Your details'}</p>
+                {typedTable && (
+                  <div>
+                    <Input value={tableNumber} onChange={(e) => { setTableNumber(e.target.value); clearError('table'); }} placeholder="Table number (e.g. 5 or T5)" maxLength={20} className={field} aria-invalid={!!errors.table} data-testid="checkout-table" />
+                    {err('table')}
+                  </div>
+                )}
                 <div>
-                  <Input value={name} onChange={(e) => { setName(e.target.value); clearError('name'); }} placeholder="Full name" autoComplete="name" maxLength={60} className={field} aria-invalid={!!errors.name} />
+                  <Input value={name} onChange={(e) => { setName(e.target.value); clearError('name'); }} placeholder={type === 'dine_in' && tableCode ? 'Name (optional)' : 'Full name'} autoComplete="name" maxLength={60} className={field} aria-invalid={!!errors.name} />
                   {err('name')}
                 </div>
                 <div>
                   <div className="flex">
                     <span className="flex items-center rounded-l-md border border-r-0 border-[var(--menu-border)] bg-[var(--menu-soft)] px-3 text-sm text-[var(--menu-muted)]">+91</span>
-                    <Input value={phone} onChange={(e) => { setPhone(e.target.value); clearError('phone'); }} placeholder="10-digit mobile number" type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={14} className={cn(field, 'rounded-l-none')} aria-invalid={!!errors.phone} />
+                    <Input value={phone} onChange={(e) => { setPhone(e.target.value); clearError('phone'); }} placeholder={type === 'dine_in' ? 'Mobile number (optional)' : '10-digit mobile number'} type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={14} className={cn(field, 'rounded-l-none')} aria-invalid={!!errors.phone} />
                   </div>
                   {err('phone')}
                 </div>
@@ -237,6 +265,7 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
                 {/* Hidden from people: bots that fill every field get rejected. */}
                 <input type="text" value={website} onChange={(e) => setWebsite(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="absolute left-[-9999px] h-0 w-0 opacity-0" name="website" />
               </div>
+              )}
 
               {/* Payment */}
               <div className="space-y-2">
@@ -278,9 +307,11 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
                 className="h-12 w-full rounded-full bg-[var(--menu-primary)] text-base text-white hover:bg-[var(--menu-primary)]/90">
                 {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : `Place order · ${rupees(total)}`}
               </Button>
-              <p className="text-center text-[11px] text-[var(--menu-muted)]">
-                You will get a 4-digit order code on the next screen.
-              </p>
+              {type && type !== 'dine_in' && (
+                <p className="text-center text-[11px] text-[var(--menu-muted)]">
+                  You will get a 4-digit order code on the next screen.
+                </p>
+              )}
             </>
           )}
         </div>

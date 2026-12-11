@@ -1060,8 +1060,9 @@
 
 import { useEffect, useState, useMemo, useCallback, useRef, type CSSProperties } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { publicMenuApi, tableApi, PublicMenuResponse, PublicMenuItem, type PublicOrder } from '@/lib/api';
+import { publicMenuApi, tableApi, PublicMenuResponse, PublicMenuItem, type PublicOrder, type OrderType } from '@/lib/api';
 import CheckoutSheet, { type CheckoutLine } from '@/components/ordering/CheckoutSheet';
+import OrderTypePicker, { availableOrderTypes, ORDER_TYPE_CHOICE } from '@/components/ordering/OrderTypePicker';
 import { demoMenuData } from '@/lib/demoData';
 import { MapPin, Phone, Instagram, Leaf, Search, X, Sparkles, Salad, Drumstick, CookingPot, TagIcon, Check, SlidersHorizontal, UtensilsCrossed, Plus, ChevronUp, Minus, ShoppingCart, Trash2, ArrowRight } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -1184,15 +1185,39 @@ export default function PublicMenu() {
     };
   }, []);
 
-  // Ordering is switched on per restaurant (dashboard > Orders > Settings). A table QR offers dine-in;
-  // any other QR offers takeaway and/or delivery.
+  // Ordering is switched on per restaurant (dashboard > Orders > Settings). A table QR means dine-in;
+  // any other QR asks the customer first: dine-in, takeaway or delivery (whichever the restaurant offers).
   const orderingSettings = menuData?.restaurant?.ordering;
   const tableCode = qrOrderContext.accessCode;
-  const orderTypesOpen = !!orderingSettings?.enabled && (tableCode
-    ? orderingSettings.dineIn?.enabled !== false
-    : orderingSettings.takeaway?.enabled !== false || orderingSettings.delivery?.enabled === true);
+  const orderTypes = useMemo(() => availableOrderTypes(orderingSettings, tableCode), [orderingSettings, tableCode]);
+  const orderTypesOpen = orderTypes.length > 0;
   const isOrderingMenu = orderTypesOpen && orderingSettings?.acceptingOrders !== false;
   const isOrderingPaused = orderTypesOpen && orderingSettings?.acceptingOrders === false;
+
+  const orderTypeKey = `oneqr-order-type:${slug || ''}`;
+  const [chosenOrderType, setChosenOrderType] = useState<OrderType | null>(() => {
+    try { return (sessionStorage.getItem(`oneqr-order-type:${slug || ''}`) as OrderType | null) || null; } catch { return null; }
+  });
+  const [isOrderTypePickerOpen, setIsOrderTypePickerOpen] = useState(false);
+  const orderTypeAsked = useRef(false);
+  const orderType: OrderType | null = tableCode
+    ? (orderTypes.includes('dine_in') ? 'dine_in' : null)
+    : chosenOrderType && orderTypes.includes(chosenOrderType) ? chosenOrderType
+    : orderTypes.length === 1 ? orderTypes[0] : null;
+
+  const chooseOrderType = useCallback((t: OrderType) => {
+    setChosenOrderType(t);
+    setIsOrderTypePickerOpen(false);
+    try { sessionStorage.setItem(orderTypeKey, t); } catch { /* storage not available */ }
+  }, [orderTypeKey]);
+
+  // Ask once per visit when the menu opens. The sheet waits behind the restaurant's welcome message, if any.
+  useEffect(() => {
+    if (orderTypeAsked.current || !isOrderingMenu || tableCode || isTableInvalid) return;
+    if (orderTypes.length < 2 || (chosenOrderType && orderTypes.includes(chosenOrderType))) return;
+    orderTypeAsked.current = true;
+    setIsOrderTypePickerOpen(true);
+  }, [isOrderingMenu, tableCode, isTableInvalid, orderTypes, chosenOrderType]);
   const cartTotal = useMemo(
     () => cartItems.reduce((sum, cartItem) => sum + cartItem.unitPrice * cartItem.quantity, 0),
     [cartItems]
@@ -2251,7 +2276,7 @@ const filteredItems = menuData.menu.filter(item => {
 
       </div>
       
-      <div className={cn("pointer-events-none fixed bottom-14 right-1 z-[80] sm:right-6", (isCartOpen || isCheckoutOpen || selectedItem) && "hidden")}>
+      <div className={cn("pointer-events-none fixed bottom-14 right-1 z-[80] sm:right-6", (isCartOpen || isCheckoutOpen || isOrderTypePickerOpen || selectedItem) && "hidden")}>
         <button
           type="button"
           onClick={() => {
@@ -2751,7 +2776,15 @@ const filteredItems = menuData.menu.filter(item => {
               <p className="text-sm font-semibold text-[var(--menu-text)]">
                 {cartQuantity} item{cartQuantity === 1 ? '' : 's'} in order
               </p>
-              <p className="text-xs text-[var(--menu-muted)]">{tableCode ? `Table ${tableLabel || ''}` : 'Takeaway / delivery'}</p>
+              {tableCode ? (
+                <p className="text-xs text-[var(--menu-muted)]">Dine-in · Table {tableLabel || ''}</p>
+              ) : isOrderingMenu && orderTypes.length > 1 ? (
+                <button type="button" onClick={() => setIsOrderTypePickerOpen(true)} className="text-xs text-[var(--menu-muted)] underline-offset-2 hover:underline" data-testid="order-type-change">
+                  {orderType ? ORDER_TYPE_CHOICE[orderType].label : 'Choose dine-in, takeaway or delivery'} · <span className="font-semibold text-[var(--menu-primary)]">Change</span>
+                </button>
+              ) : (
+                <p className="text-xs text-[var(--menu-muted)]">{orderType ? ORDER_TYPE_CHOICE[orderType].label : ''}</p>
+              )}
             </div>
             <div className="flex flex-shrink-0 items-center gap-2">
               <Button
@@ -2766,6 +2799,14 @@ const filteredItems = menuData.menu.filter(item => {
           </div>
         ) : (
           <p className="text-center text-xs text-[var(--menu-muted)]">
+            {isOrderingMenu && !tableCode && orderTypes.length > 1 && (
+              <>
+                <button type="button" onClick={() => setIsOrderTypePickerOpen(true)} className="font-semibold text-[var(--menu-primary)] underline-offset-2 hover:underline" data-testid="order-type-footer">
+                  {orderType ? `Ordering for ${ORDER_TYPE_CHOICE[orderType].label} · Change` : 'Order dine-in, takeaway or delivery'}
+                </button>
+                {' · '}
+              </>
+            )}
             {isOrderingPaused ? 'Online ordering is paused right now · ' : ''}Powered by <span className="font-semibold text-[var(--menu-primary)]">oneQr</span>
           </p>
         )}
@@ -3073,10 +3114,25 @@ const filteredItems = menuData.menu.filter(item => {
           settings={orderingSettings}
           tableCode={tableCode}
           tableLabel={tableLabel}
+          type={orderType}
+          onTypeChange={chooseOrderType}
           lines={checkoutLines}
           subtotal={cartTotal}
           style={menuThemeStyle}
           onPlaced={handleOrderPlaced}
+        />
+      )}
+
+      {orderingSettings && isOrderingMenu && !tableCode && (
+        <OrderTypePicker
+          open={isOrderTypePickerOpen && !showMenuOpenPopup && !isCheckoutOpen}
+          onOpenChange={setIsOrderTypePickerOpen}
+          restaurantName={menuData?.restaurant?.name}
+          settings={orderingSettings}
+          types={orderTypes}
+          value={orderType}
+          onChoose={chooseOrderType}
+          style={menuThemeStyle}
         />
       )}
 

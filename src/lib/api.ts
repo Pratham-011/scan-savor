@@ -937,7 +937,8 @@ export interface OrderingSettings {
 
 export interface PlaceOrderData {
   type: OrderType;
-  tableCode?: string;
+  tableCode?: string;     // from a table QR
+  tableNumber?: string;   // typed by a dine-in customer who did not scan a table QR
   customer?: { name?: string; phone?: string; address?: { line?: string; landmark?: string; pincode?: string } };
   items: Array<{ menuItem: string; quantity: number; options?: Record<string, string>; addOns?: string[]; note?: string }>;
   note?: string;

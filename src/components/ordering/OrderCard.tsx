@@ -127,10 +127,17 @@ export function OrderCard({ order, now, onStatus, onPayment }: Props) {
             {order.prepMinutes && !final ? <span>Ready in ~{order.prepMinutes} min</span> : null}
           </div>
         </div>
-        <div className="shrink-0 rounded-xl border border-border bg-background/60 px-3 py-1.5 text-center" title="The customer sees this code too">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Code</div>
-          <div data-testid="shop-order-otp" className="font-mono text-xl font-bold tracking-[0.2em]">{order.otp}</div>
-        </div>
+        {order.type === 'dine_in' ? (
+          <div className="shrink-0 rounded-xl border border-border bg-background/60 px-3 py-1.5 text-center">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Table</div>
+            <div data-testid="shop-order-table" className="text-xl font-bold">{order.table?.label || '—'}</div>
+          </div>
+        ) : (
+          <div className="shrink-0 rounded-xl border border-border bg-background/60 px-3 py-1.5 text-center" title="The customer sees this code too">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Code</div>
+            <div data-testid="shop-order-otp" className="font-mono text-xl font-bold tracking-[0.2em]">{order.otp}</div>
+          </div>
+        )}
       </div>
 
       {/* Customer */}

@@ -161,16 +161,20 @@ export default function OrderTrack() {
           )}
         </div>
 
-        {/* Order code */}
-        {!failed && (
+        {/* Order code: takeaway and delivery only. Dine-in is served at the table. */}
+        {!failed && order.type !== 'dine_in' && order.otp && (
           <div className="rounded-2xl border-2 border-dashed border-[#855300]/40 bg-[#fff1e5] p-5 text-center">
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#5d4a38]">Your order code</p>
             <p className="my-1 font-mono text-5xl font-bold tracking-[0.35em] text-[#855300]" data-testid="order-otp">{order.otp}</p>
             <p className="text-sm text-[#5d4a38]">
-              {order.type === 'dine_in' ? 'Show this to the staff if they ask.'
-                : order.type === 'delivery' ? 'Tell this code to the delivery person to receive your order.'
+              {order.type === 'delivery' ? 'Tell this code to the delivery person to receive your order.'
                 : 'Tell this code at the counter to collect your order.'}
             </p>
+          </div>
+        )}
+        {!failed && order.type === 'dine_in' && (
+          <div className="rounded-2xl border border-[#e6cdb7] bg-[#fff1e5] p-4 text-center text-sm text-[#5d4a38]" data-testid="order-dine-in">
+            We'll serve your order at <span className="font-bold text-[#855300]">Table {order.table?.label || '—'}</span>.
           </div>
         )}
 
