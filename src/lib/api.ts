@@ -538,7 +538,7 @@ export interface Restaurant {
   user: string;
   qrSlug?: string;
   qrSettings?: {
-    mode?: 'single' | 'ordering';
+    mode?: 'single' | 'ordering' | 'online';
     locationType?: 'table';
     locationIdentifier?: string;
   };
@@ -578,7 +578,7 @@ export interface CreateRestaurantData {
   foodTypes?: ('jain' | 'veg' | 'non-veg' | 'vegan' | 'half-jain')[];
   locationLink?: string;
   qrSettings?: {
-    mode?: 'single' | 'ordering';
+    mode?: 'single' | 'ordering' | 'online';
     locationType?: 'table';
     locationIdentifier?: string;
   };
@@ -743,7 +743,7 @@ export interface PublicRestaurant extends Omit<Restaurant, 'slug'> {
   foodTypes?: ('jain' | 'veg' | 'non-veg' | 'vegan' | 'half-jain')[];
   locationLink?: string;
   qrSettings?: {
-    mode?: 'single' | 'ordering';
+    mode?: 'single' | 'ordering' | 'online';
     locationType?: 'table';
     locationIdentifier?: string;
   };
@@ -928,7 +928,8 @@ export interface PublicOrder {
 export interface OrderingSettings {
   enabled: boolean;
   acceptingOrders: boolean;
-  dineIn: { enabled: boolean };
+  dineIn: { enabled: boolean };            // also the on/off switch of the table (dine-in) QRs
+  takeawayDelivery?: { enabled: boolean }; // on/off switch of the takeaway & delivery QR
   takeaway: { enabled: boolean };
   delivery: { enabled: boolean; fee: number; minOrder: number; areaNote: string };
   payment: { cod: boolean; online: boolean; upiId: string; payeeName: string };
@@ -943,6 +944,22 @@ export interface PlaceOrderData {
   note?: string;
   paymentMethod: PaymentMethod;
   website?: string; // hidden field: must stay empty (bots fill it in)
+}
+
+/** A past or current order found by mobile number. Only a summary: no name, address or order code. */
+export interface MyOrderSummary {
+  id: string;
+  number: number;
+  type: OrderType;
+  table: string;
+  items: Array<{ name: string; quantity: number; options: string }>;
+  total: number;
+  payment: { method: PaymentMethod; status: string };
+  status: OrderStatus;
+  prepMinutes: number | null;
+  reason: string;
+  history: Array<{ status: OrderStatus; at: string }>;
+  createdAt: string;
 }
 
 /** Error from the ordering API: message is safe to show; field says which input it is about. */
@@ -992,6 +1009,9 @@ export const publicOrderApi = {
 
   cancel: (slug: string, token: string) =>
     publicOrderRequest<{ order: PublicOrder }>(`/${encodeURIComponent(slug)}/orders/${encodeURIComponent(token)}/cancel`, { method: 'POST' }),
+
+  myOrders: (slug: string, phone: string) =>
+    publicOrderRequest<{ orders: MyOrderSummary[]; days: number }>(`/${encodeURIComponent(slug)}/my-orders`, { method: 'POST', body: JSON.stringify({ phone }) }),
 };
 
 /** Shop side: needs the owner's login. */

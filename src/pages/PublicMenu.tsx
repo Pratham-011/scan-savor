@@ -1062,7 +1062,8 @@ import { useEffect, useState, useMemo, useCallback, useRef, type CSSProperties }
 import { useNavigate, useParams } from 'react-router-dom';
 import { publicMenuApi, tableApi, PublicMenuResponse, PublicMenuItem, type PublicOrder, type OrderType } from '@/lib/api';
 import CheckoutSheet, { type CheckoutLine } from '@/components/ordering/CheckoutSheet';
-import OrderTypePicker, { availableOrderTypes, ORDER_TYPE_CHOICE } from '@/components/ordering/OrderTypePicker';
+import OrderTypePicker, { availableOrderTypes, qrChannelFromUrl, ORDER_TYPE_CHOICE } from '@/components/ordering/OrderTypePicker';
+import MyOrdersSheet, { rememberMyOrder } from '@/components/ordering/MyOrdersSheet';
 import { demoMenuData } from '@/lib/demoData';
 import { MapPin, Phone, Instagram, Leaf, Search, X, Sparkles, Salad, Drumstick, CookingPot, TagIcon, Check, SlidersHorizontal, UtensilsCrossed, Plus, ChevronUp, Minus, ShoppingCart, Trash2, ArrowRight } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -1170,30 +1171,23 @@ export default function PublicMenu() {
 
   const qrOrderContext = useMemo(() => {
     const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
-    const accessCode = params.get('table')?.trim() || params.get('locationIdentifier')?.trim() || '';
-
-    if (params.get('mode') === 'ordering' || accessCode) {
-      return {
-        isOrdering: true,
-        accessCode,
-      };
-    }
-
-    return {
-      isOrdering: false,
-      accessCode: '',
-    };
+    const { channel, tableCode: accessCode } = qrChannelFromUrl(params);
+    return { channel, accessCode, openMyOrders: params.get('myorders') === '1' };
   }, []);
 
-  // Ordering is switched on per restaurant (dashboard > Orders > Settings). When the menu opens the customer
-  // is asked: dine-in, takeaway or delivery (whichever the restaurant offers). QRs are printed per table, so
-  // dine-in uses the table from the QR; a menu link without a table offers only takeaway and delivery.
+  // Three kinds of QR (see qrChannelFromUrl): the view-only menu QR never orders, a table QR orders
+  // dine-in for that table, and the takeaway & delivery QR offers those two. Each has an on/off
+  // switch on the dashboard's QR page.
   const orderingSettings = menuData?.restaurant?.ordering;
+  const qrChannel = qrOrderContext.channel;
   const tableCode = qrOrderContext.accessCode;
-  const orderTypes = useMemo(() => availableOrderTypes(orderingSettings, tableCode), [orderingSettings, tableCode]);
+  const orderTypes = useMemo(() => availableOrderTypes(orderingSettings, qrChannel), [orderingSettings, qrChannel]);
   const orderTypesOpen = orderTypes.length > 0;
   const isOrderingMenu = orderTypesOpen && orderingSettings?.acceptingOrders !== false;
   const isOrderingPaused = orderTypesOpen && orderingSettings?.acceptingOrders === false;
+  // An ordering QR whose ordering the restaurant has switched off: the menu still shows, without ordering.
+  const isQrOrderingOff = qrChannel !== 'view' && !orderTypesOpen && !!orderingSettings;
+  const [isMyOrdersOpen, setIsMyOrdersOpen] = useState(qrOrderContext.openMyOrders);
 
   const orderTypeKey = `oneqr-order-type:${slug || ''}`;
   const [chosenOrderType, setChosenOrderType] = useState<OrderType | null>(() => {
@@ -1299,6 +1293,7 @@ export default function PublicMenu() {
   })), [cartItems]);
 
   const handleOrderPlaced = useCallback((order: PublicOrder) => {
+    if (slug) rememberMyOrder(slug, order);
     setCartItems([]);
     setIsCheckoutOpen(false);
     setIsCartOpen(false);
@@ -2807,7 +2802,17 @@ const filteredItems = menuData.menu.filter(item => {
                 {' · '}
               </>
             )}
-            {isOrderingPaused ? 'Online ordering is paused right now · ' : ''}Powered by <span className="font-semibold text-[var(--menu-primary)]">oneQr</span>
+            {isOrderingPaused ? 'Online ordering is paused right now · ' : ''}
+            {isQrOrderingOff ? <span data-testid="qr-ordering-off">Ordering from this QR is switched off right now · </span> : null}
+            {orderingSettings?.enabled ? (
+              <>
+                <button type="button" onClick={() => setIsMyOrdersOpen(true)} className="font-semibold text-[var(--menu-primary)] underline-offset-2 hover:underline" data-testid="my-orders-open">
+                  My orders
+                </button>
+                {' · '}
+              </>
+            ) : null}
+            Powered by <span className="font-semibold text-[var(--menu-primary)]">oneQr</span>
           </p>
         )}
       </div>
@@ -3113,6 +3118,7 @@ const filteredItems = menuData.menu.filter(item => {
           slug={slug}
           settings={orderingSettings}
           tableCode={tableCode}
+          types={orderTypes}
           tableLabel={tableLabel}
           type={orderType}
           onTypeChange={chooseOrderType}
@@ -3123,9 +3129,19 @@ const filteredItems = menuData.menu.filter(item => {
         />
       )}
 
+      {slug && (
+        <MyOrdersSheet
+          open={isMyOrdersOpen}
+          onOpenChange={setIsMyOrdersOpen}
+          slug={slug}
+          restaurantName={menuData?.restaurant?.name}
+          style={menuThemeStyle}
+        />
+      )}
+
       {orderingSettings && isOrderingMenu && (
         <OrderTypePicker
-          open={isOrderTypePickerOpen && !showMenuOpenPopup && !isCheckoutOpen}
+          open={isOrderTypePickerOpen && !showMenuOpenPopup && !isCheckoutOpen && !isMyOrdersOpen}
           onOpenChange={setIsOrderTypePickerOpen}
           restaurantName={menuData?.restaurant?.name}
           settings={orderingSettings}

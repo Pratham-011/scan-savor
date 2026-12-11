@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import QrTypeCards from '@/components/ordering/QrTypeCards';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -50,6 +51,10 @@ const createQrTargetUrl = (
     return menuUrl;
   }
 
+  if (mode === 'online') {
+    return `${menuUrl}?mode=online`;
+  }
+
   const params = new URLSearchParams();
   params.set('mode', 'ordering');
   params.set('table', accessCode.trim() || '1');
@@ -75,6 +80,15 @@ const tableToRecord = (table: RestaurantTable, menuUrlForRecord: string): Manage
   createdAt: table.createdAt,
   updatedAt: table.updatedAt,
 });
+
+const MODE_LABEL: Record<QrMode, string> = {
+  single: 'View only',
+  ordering: 'Dine-in',
+  online: 'Takeaway & delivery',
+};
+
+const localRecordLabel = (mode: QrMode, restaurantName: string) =>
+  mode === 'online' ? `${restaurantName} takeaway & delivery QR` : `${restaurantName} menu QR`;
 
 const toReadableDate = (value: string) =>
   new Intl.DateTimeFormat(undefined, {
@@ -112,6 +126,7 @@ export default function QRCodePage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [library, setLibrary] = useState<ManagedQrRecord[]>([]);
+  const createSectionRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
 
   const qrSlug = restaurant?.qrSlug || restaurant?._id || '';
@@ -141,7 +156,7 @@ export default function QRCodePage() {
 
         const storageKey = buildStorageKey(data._id);
         const localAll = safeParseLibrary(localStorage.getItem(storageKey));
-        const localSingle = localAll.filter((record) => record.mode === 'single');
+        const localSingle = localAll.filter((record) => record.mode !== 'ordering');
         const localOrdering = localAll.filter(
           (record): record is ManagedQrRecord & { accessCode: string; locationIdentifier: string } =>
             record.mode === 'ordering' && !!record.accessCode && !!record.locationIdentifier
@@ -217,7 +232,7 @@ export default function QRCodePage() {
 
   useEffect(() => {
     if (!restaurant) return;
-    const localOnly = library.filter((record) => record.mode === 'single');
+    const localOnly = library.filter((record) => record.mode !== 'ordering');
     localStorage.setItem(buildStorageKey(restaurant._id), JSON.stringify(localOnly));
   }, [library, restaurant]);
 
@@ -229,7 +244,7 @@ export default function QRCodePage() {
     const orderingRecords = tables.map((table) => tableToRecord(table, menuUrlForRecords));
 
     setLibrary((prev) =>
-      [...orderingRecords, ...prev.filter((item) => item.mode === 'single')].sort(
+      [...orderingRecords, ...prev.filter((item) => item.mode !== 'ordering')].sort(
         (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
       )
     );
@@ -291,8 +306,8 @@ export default function QRCodePage() {
       } else {
         upsertRecord({
           id: createRecordId(),
-          label: `${saved.name} menu QR`,
-          mode: 'single',
+          label: localRecordLabel(qrMode, saved.name),
+          mode: qrMode,
           targetUrl: createQrTargetUrl(menuUrlForRecord, qrMode, nextAccessCode),
           status: 'active',
           createdAt: new Date().toISOString(),
@@ -340,8 +355,8 @@ export default function QRCodePage() {
 
     upsertRecord({
       id: createRecordId(),
-      label: `${restaurant.name} menu QR`,
-      mode: 'single',
+      label: localRecordLabel(qrMode, restaurant.name),
+      mode: qrMode,
       targetUrl: currentTargetUrl,
       status: 'active',
       createdAt: new Date().toISOString(),
@@ -489,9 +504,9 @@ export default function QRCodePage() {
     const total = library.length;
     const single = library.filter((item) => item.mode === 'single').length;
     const ordering = library.filter((item) => item.mode === 'ordering').length;
-    const batches = new Set(library.filter((item) => item.batchId).map((item) => item.batchId)).size;
+    const online = library.filter((item) => item.mode === 'online').length;
 
-    return { total, single, ordering, batches };
+    return { total, single, ordering, online };
   }, [library]);
 
   if (isLoading) {
@@ -533,23 +548,25 @@ export default function QRCodePage() {
       <div className="text-center">
         <h1 className="font-display text-2xl sm:text-3xl font-bold">QR Management System</h1>
         <p className="text-muted-foreground mt-2 text-sm sm:text-base">
-          Create, organize, and bulk-generate ordering QRs from one dashboard.
+          Three kinds of QR: view-only menu, dine-in (one per table), and takeaway &amp; delivery.
         </p>
         <p className="text-xs text-muted-foreground mt-1">
           {qrRedirectEnabled
             ? 'QR scans can forward to WhatsApp when enabled.'
             : qrMode === 'single'
               ? 'Single QR for the view-only menu.'
-              : `Ordering QR for ${locationType} ${locationIdentifier.trim() || '1'}.`}
+              : qrMode === 'online'
+                ? 'One QR for takeaway and delivery orders.'
+                : `Ordering QR for ${locationType} ${locationIdentifier.trim() || '1'}.`}
         </p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           { label: 'All QRs', value: stats.total, icon: LibraryBig },
-          { label: 'Ordering QRs', value: stats.ordering, icon: Table2 },
-          { label: 'Menu QRs', value: stats.single, icon: ChefHat },
-          { label: 'Bulk Batches', value: stats.batches, icon: Layers3 },
+          { label: 'Dine-in QRs', value: stats.ordering, icon: Table2 },
+          { label: 'View-only QRs', value: stats.single, icon: ChefHat },
+          { label: 'Takeaway & delivery', value: stats.online, icon: Layers3 },
         ].map((stat) => (
           <div key={stat.label} className="glass rounded-2xl p-4 sm:p-5 border border-border/60">
             <div className="flex items-center justify-between gap-3">
@@ -563,7 +580,22 @@ export default function QRCodePage() {
         ))}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
+      <QrTypeCards
+        menuUrl={menuUrl}
+        tableCount={library.filter((item) => item.mode === 'ordering' && item.status === 'active').length}
+        onDownload={(url, name) => {
+          downloadQrImage(url, name)
+            .then(() => toast({ title: 'QR Code downloading...' }))
+            .catch(() => toast({ title: 'Failed to download QR Code' }));
+        }}
+        onCopy={copyLink}
+        onMakeTableQrs={() => {
+          setQrMode('ordering');
+          createSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }}
+      />
+
+      <div ref={createSectionRef} className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr] scroll-mt-20">
         <div className="glass rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-5">
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -580,7 +612,7 @@ export default function QRCodePage() {
 
           <div className="space-y-2">
             <Label>QR Type</Label>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid gap-2 sm:grid-cols-3">
               <button
                 type="button"
                 onClick={() => setQrMode('single')}
@@ -600,8 +632,19 @@ export default function QRCodePage() {
                   qrMode === 'ordering' ? 'border-primary bg-primary/10' : 'border-border/70 bg-background/50',
                 )}
               >
-                <p className="font-semibold">Ordering System</p>
+                <p className="font-semibold">Dine-in Ordering</p>
                 <p className="text-xs text-muted-foreground">Unique QR per table with an access code.</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setQrMode('online')}
+                className={cn(
+                  'rounded-xl border px-4 py-3 text-left transition-all',
+                  qrMode === 'online' ? 'border-primary bg-primary/10' : 'border-border/70 bg-background/50',
+                )}
+              >
+                <p className="font-semibold">Takeaway &amp; Delivery</p>
+                <p className="text-xs text-muted-foreground">One QR for orders to pick up or deliver.</p>
               </button>
             </div>
           </div>
@@ -633,7 +676,9 @@ export default function QRCodePage() {
             <p className="text-xs text-muted-foreground">
               {qrMode === 'single'
                 ? 'Save one QR for the view-only menu.'
-                : `Save a unique QR for table ${locationIdentifier.trim() || '1'}.`}
+                : qrMode === 'online'
+                  ? 'Save one QR for takeaway and delivery orders.'
+                  : `Save a unique QR for table ${locationIdentifier.trim() || '1'}.`}
             </p>
           </div>
 
@@ -652,7 +697,9 @@ export default function QRCodePage() {
                 <p className="text-sm text-muted-foreground">
                   {qrMode === 'single'
                     ? 'The current menu QR points to your live menu.'
-                    : `Table ${locationIdentifier.trim() || '1'} is ready for ordering.`}
+                    : qrMode === 'online'
+                      ? 'Customers can order takeaway or delivery with this QR.'
+                      : `Table ${locationIdentifier.trim() || '1'} is ready for ordering.`}
                 </p>
               </div>
 
@@ -760,7 +807,7 @@ export default function QRCodePage() {
               <RefreshCcw className="mr-2 h-4 w-4" />
               {showArchived ? 'Hide archived' : 'Show archived'}
             </Button>
-            <Button variant="outline" onClick={handleClearLibrary} disabled={!library.some((item) => item.mode === 'single')}>
+            <Button variant="outline" onClick={handleClearLibrary} disabled={!library.some((item) => item.mode !== 'ordering')}>
               <Trash2 className="mr-2 h-4 w-4" />
               Clear library
             </Button>
@@ -790,7 +837,7 @@ export default function QRCodePage() {
                         {record.status}
                       </span>
                       <span className="inline-flex items-center rounded-full bg-primary/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">
-                        {record.mode}
+                        {MODE_LABEL[record.mode] || record.mode}
                       </span>
                       {record.batchLabel ? (
                         <span className="inline-flex items-center rounded-full bg-secondary px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-secondary-foreground">
@@ -800,7 +847,7 @@ export default function QRCodePage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-                      <span>{record.locationType ? `${record.locationType} ${record.locationIdentifier || ''}`.trim() : 'Single menu QR'}</span>
+                      <span>{record.locationType ? `${record.locationType} ${record.locationIdentifier || ''}`.trim() : record.mode === 'online' ? 'Takeaway & delivery QR' : 'Single menu QR'}</span>
                       <span className="hidden sm:inline">•</span>
                       <span>{toReadableDate(record.createdAt)}</span>
                     </div>

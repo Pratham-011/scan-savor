@@ -4,7 +4,8 @@
 // via tableApi (see src/lib/api.ts) since they need to be validated from any
 // customer's device, not just the admin's own browser.
 
-export type QrMode = 'single' | 'ordering';
+// single = view-only menu, ordering = table (dine-in) QR, online = takeaway & delivery QR
+export type QrMode = 'single' | 'ordering' | 'online';
 export type QrLocationType = 'table';
 export type ManagedQrStatus = 'active' | 'archived';
 

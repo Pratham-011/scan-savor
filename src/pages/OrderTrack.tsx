@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { menuUrlForOrder, withMyOrders } from '@/components/ordering/MyOrdersSheet';
 import { CheckCircle2, ChefHat, Clock, Copy, Loader2, Phone, Bike, ShoppingBag, UtensilsCrossed, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -260,7 +261,10 @@ export default function OrderTrack() {
           )}
         </div>
         {r?.slug && (
-          <Link to={`/menu/${r.slug}`} className="block text-center text-sm font-medium text-[#855300] underline">Back to menu</Link>
+          <div className="flex items-center justify-center gap-5 text-sm font-medium text-[#855300]">
+            <Link to={menuUrlForOrder(r.slug, token)} className="underline">Back to menu</Link>
+            <Link to={withMyOrders(menuUrlForOrder(r.slug, token))} className="underline" data-testid="track-my-orders">All my orders</Link>
+          </div>
         )}
         <p className="pt-2 text-center text-xs text-[#5d4a38]/70">Save this page to check your order later.</p>
       </div>

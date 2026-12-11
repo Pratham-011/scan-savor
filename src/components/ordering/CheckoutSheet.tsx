@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Loader2, Wallet, Smartphone } from 'lucide-react';
-import { availableOrderTypes, ORDER_TYPE_CHOICE } from './OrderTypePicker';
+import { ORDER_TYPE_CHOICE } from './OrderTypePicker';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -30,6 +30,7 @@ interface Props {
   slug: string;
   settings: OrderingSettings;
   tableCode: string;      // set when the menu was opened from a table QR
+  types: OrderType[];     // what the scanned QR offers (see availableOrderTypes)
   tableLabel: string;
   type: OrderType | null;  // chosen when the menu opened; can be changed here
   onTypeChange: (type: OrderType) => void;
@@ -51,8 +52,7 @@ const normalizePhone = (raw: string) => {
 
 type Errors = Partial<Record<'type' | 'name' | 'phone' | 'address' | 'pincode' | 'payment' | 'form', string>>;
 
-export default function CheckoutSheet({ open, onOpenChange, slug, settings, tableCode, tableLabel, type: chosenType, onTypeChange, lines, subtotal, style, onPlaced }: Props) {
-  const types = useMemo<OrderType[]>(() => availableOrderTypes(settings, tableCode), [settings, tableCode]);
+export default function CheckoutSheet({ open, onOpenChange, slug, settings, tableCode, types, tableLabel, type: chosenType, onTypeChange, lines, subtotal, style, onPlaced }: Props) {
   // With one possible type there is nothing to choose.
   const type: OrderType | null = chosenType && types.includes(chosenType) ? chosenType : types.length === 1 ? types[0] : null;
   const setType = (t: OrderType) => { onTypeChange(t); setErrors((e) => ({ ...e, type: undefined, form: undefined })); };

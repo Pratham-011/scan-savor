@@ -9,13 +9,26 @@ import type { OrderingSettings, OrderType } from '@/lib/api';
 import { rupees } from '@/lib/orderLabels';
 
 /**
- * Order types the customer can choose. QRs are printed per table, so dine-in needs a table QR
- * (the table comes from it); takeaway and delivery work from any QR.
+ * The restaurant prints three kinds of QR:
+ *   view   /menu/<slug>                            menu only, no ordering
+ *   table  /menu/<slug>?mode=ordering&table=<code> one per table, dine-in orders
+ *   online /menu/<slug>?mode=online                takeaway and delivery orders
  */
-export const availableOrderTypes = (settings: OrderingSettings | undefined, tableCode: string): OrderType[] => {
+export type QrChannel = 'view' | 'table' | 'online';
+
+export const qrChannelFromUrl = (params: URLSearchParams): { channel: QrChannel; tableCode: string } => {
+  const tableCode = params.get('table')?.trim() || params.get('locationIdentifier')?.trim() || '';
+  if (tableCode) return { channel: 'table', tableCode };
+  if (params.get('mode') === 'online') return { channel: 'online', tableCode: '' };
+  return { channel: 'view', tableCode: '' };
+};
+
+/** Order types the customer can choose with the QR they scanned. Each QR type has its own on/off switch. */
+export const availableOrderTypes = (settings: OrderingSettings | undefined, channel: QrChannel): OrderType[] => {
   if (!settings?.enabled) return [];
+  if (channel === 'table') return settings.dineIn?.enabled !== false ? ['dine_in'] : [];
+  if (channel !== 'online' || settings.takeawayDelivery?.enabled === false) return [];
   const t: OrderType[] = [];
-  if (tableCode && settings.dineIn?.enabled !== false) t.push('dine_in');
   if (settings.takeaway?.enabled !== false) t.push('takeaway');
   if (settings.delivery?.enabled) t.push('delivery');
   return t;

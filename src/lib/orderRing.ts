@@ -35,8 +35,12 @@ export const onOrderSoundChange = (fn: () => void) => {
   };
 };
 
-/** One ring: two bright, loud bursts. */
+/** Vibration with each ring (Android phones; iPhones and laptops ignore it). */
+const RING_VIBRATION = [400, 150, 400, 150, 800];
+
+/** One ring: two bright, loud bursts, and the phone vibrates. */
 export const ringOnce = () => {
+  try { navigator.vibrate?.(RING_VIBRATION); } catch { /* not supported */ }
   const c = getContext();
   if (!c || c.state !== 'running') return;
   const start = c.currentTime;

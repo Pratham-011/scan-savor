@@ -19,7 +19,9 @@ self.addEventListener('push', (event) => {
     silent: !!msg.silent,
     icon: '/android-chrome-192x192.png',
     badge: '/favicon-32x32.png',
-    vibrate: msg.silent ? undefined : [300, 120, 300, 120, 600],
+    // Android: vibrate pattern for new orders. Newer Android versions use the phone's notification
+    // setting for Chrome (or the installed app) instead, so vibration must also be on there.
+    vibrate: msg.silent ? undefined : [500, 200, 500, 200, 900],
     data: { url: msg.url || '/dashboard/orders' },
   };
 
