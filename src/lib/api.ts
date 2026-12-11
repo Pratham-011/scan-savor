@@ -7,9 +7,12 @@ import { fetchJsonWithRetry } from './fetchRetry';
 // const API_BASE = 'https://54c2-36-255-170-81.ngrok-free.app/api';
 // const BASE_URL = 'https://54c2-36-255-170-81.ngrok-free.app';
 
-// PROD BACKEND LINK(prod branch)
-const API_BASE = 'https://oneqr.onvoroa.com/api';
-const BASE_URL = 'https://oneqr.onvoroa.com';
+// Backend link. Set VITE_API_URL (e.g. https://oneqr-production-ee5e3ff9.up.railway.app)
+// in .env.development.local or in Vercel's Preview environment to use a test backend.
+// Without it, the live backend is used, so production builds stay pointed at prod.
+const PROD_BASE_URL = 'https://oneqr.onvoroa.com';
+const BASE_URL = (import.meta.env.VITE_API_URL || PROD_BASE_URL).replace(/\/+$/, '').replace(/\/api$/, '');
+const API_BASE = `${BASE_URL}/api`;
 
 
 export const getResolvedApiBase = () => API_BASE;
