@@ -54,7 +54,9 @@ export function OrderCard({ order, now, onStatus, onPayment }: Props) {
   const final = isFinal(order.status);
   const needsCode = order.type !== 'dine_in' && !order.otpVerifiedAt;
   const address = order.customer?.address;
-  const mapsQuery = address?.line ? encodeURIComponent([address.line, address.landmark, address.pincode].filter(Boolean).join(', ')) : '';
+  // The customer's location pin, when they shared it, is more exact than the typed address.
+  const pin = address?.location && Number.isFinite(address.location.lat) && Number.isFinite(address.location.lng) ? address.location : null;
+  const mapsQuery = pin ? `${pin.lat},${pin.lng}` : address?.line ? encodeURIComponent([address.line, address.landmark, address.pincode].filter(Boolean).join(', ')) : '';
 
   const run = async (update: StatusUpdate) => {
     setBusy(true);
@@ -164,6 +166,7 @@ export function OrderCard({ order, now, onStatus, onPayment }: Props) {
                 {address.line}
                 {address.landmark ? `, near ${address.landmark}` : ''}
                 {address.pincode ? ` - ${address.pincode}` : ''}
+                {pin && <span className="ml-1 font-medium text-primary" data-testid="shop-order-pin">· Open location pin</span>}
               </span>
             </a>
           )}

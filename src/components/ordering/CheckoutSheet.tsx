@@ -5,8 +5,9 @@
  *  - takeaway: name and mobile number
  *  - delivery: name, mobile number, address and PIN code
  */
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { Loader2, Wallet, Smartphone } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Loader2, LocateFixed, MapPin, Wallet, Smartphone, X } from 'lucide-react';
+import { findMyAddress, LocationError } from '@/lib/geo';
 import { ORDER_TYPE_CHOICE } from './OrderTypePicker';
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
@@ -62,6 +63,11 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
   const [line, setLine] = useState('');
   const [landmark, setLandmark] = useState('');
   const [pincode, setPincode] = useState('');
+  const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationNote, setLocationNote] = useState('');
+  const askedLocation = useRef(false);
+  const addressRef = useRef<HTMLTextAreaElement>(null);
   const [note, setNote] = useState('');
   const [payment, setPayment] = useState<PaymentMethod | ''>('');
   const [website, setWebsite] = useState(''); // hidden from people; bots fill it in
@@ -77,8 +83,36 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
       setLine(saved.address?.line || '');
       setLandmark(saved.address?.landmark || '');
       setPincode(saved.address?.pincode || '');
+      const loc = saved.address?.location;
+      if (loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lng)) setLocation({ lat: loc.lat, lng: loc.lng });
     } catch { /* storage not available */ }
   }, []);
+
+  // Delivery: use the phone's location to fill in the address (the browser asks for permission).
+  const useMyLocation = async () => {
+    setLocating(true);
+    setLocationNote('');
+    try {
+      const found = await findMyAddress();
+      setLocation({ lat: found.lat, lng: found.lng });
+      if (found.line) setLine(found.line);
+      if (found.pincode) setPincode(found.pincode);
+      setErrors((e) => ({ ...e, address: undefined, pincode: undefined }));
+      setLocationNote(found.line ? 'Address filled in from your location. Add your flat / house no. and building.' : 'Location added. Please type your address too.');
+      setTimeout(() => addressRef.current?.focus(), 50);
+    } catch (err) {
+      setLocationNote(err instanceof LocationError ? err.message : 'Could not get your location. Please type your address.');
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  // Ask once, as soon as delivery is chosen, unless an address is already filled in from the last order.
+  useEffect(() => {
+    if (!open || type !== 'delivery' || askedLocation.current || line.trim() || location) return;
+    askedLocation.current = true;
+    useMyLocation();
+  }, [open, type]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fee = type === 'delivery' ? Number(settings.delivery?.fee) || 0 : 0;
   const total = subtotal + fee;
@@ -130,7 +164,7 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
         customer: {
           name: name.trim(),
           phone: phone.trim(),
-          address: type === 'delivery' ? { line: line.trim(), landmark: landmark.trim(), pincode: pincode.trim() } : undefined,
+          address: type === 'delivery' ? { line: line.trim(), landmark: landmark.trim(), pincode: pincode.trim(), location: location || undefined } : undefined,
         },
         items: lines.map((l) => ({ menuItem: l.menuItem, quantity: l.quantity, options: l.options, addOns: l.addOns, note: l.note || undefined })),
         note: note.trim() || undefined,
@@ -139,7 +173,7 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
       };
       const { order } = await publicOrderApi.place(slug, data);
       try {
-        localStorage.setItem(SAVED_KEY, JSON.stringify({ name: name.trim(), phone: phone.trim(), address: { line: line.trim(), landmark: landmark.trim(), pincode: pincode.trim() } }));
+        localStorage.setItem(SAVED_KEY, JSON.stringify({ name: name.trim(), phone: phone.trim(), address: { line: line.trim(), landmark: landmark.trim(), pincode: pincode.trim(), location } }));
       } catch { /* storage not available */ }
       onPlaced(order);
     } catch (err) {
@@ -224,8 +258,31 @@ export default function CheckoutSheet({ open, onOpenChange, slug, settings, tabl
                 </div>
                 {type === 'delivery' && (
                   <>
+                    <div className="space-y-1.5">
+                      {location ? (
+                        <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--menu-border)] bg-[var(--menu-soft)] px-3 py-2 text-sm" data-testid="checkout-location">
+                          <span className="flex items-center gap-1.5 font-medium text-[var(--menu-text)]">
+                            <MapPin className="h-4 w-4 text-[var(--menu-primary)]" /> Location pin added for the delivery
+                          </span>
+                          <span className="flex items-center gap-3">
+                            <button type="button" onClick={useMyLocation} disabled={locating} className="text-xs font-semibold text-[var(--menu-primary)]">
+                              {locating ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Update'}
+                            </button>
+                            <button type="button" onClick={() => { setLocation(null); setLocationNote(''); }} aria-label="Remove location" className="text-[var(--menu-muted)]">
+                              <X className="h-4 w-4" />
+                            </button>
+                          </span>
+                        </div>
+                      ) : (
+                        <button type="button" onClick={useMyLocation} disabled={locating} className="flex h-11 w-full items-center justify-center gap-2 rounded-md border border-[var(--menu-primary)] text-sm font-semibold text-[var(--menu-primary)] disabled:opacity-60" data-testid="checkout-use-location">
+                          {locating ? <Loader2 className="h-4 w-4 animate-spin" /> : <LocateFixed className="h-4 w-4" />}
+                          {locating ? 'Finding your location…' : 'Use my current location'}
+                        </button>
+                      )}
+                      {locationNote && <p className="text-xs text-[var(--menu-muted)]" data-testid="checkout-location-note">{locationNote}</p>}
+                    </div>
                     <div>
-                      <Textarea value={line} onChange={(e) => { setLine(e.target.value); clearError('address'); }} placeholder="Flat / house no., building, street, area" rows={2} maxLength={200} className={field} aria-invalid={!!errors.address} />
+                      <Textarea ref={addressRef} value={line} onChange={(e) => { setLine(e.target.value); clearError('address'); }} placeholder="Flat / house no., building, street, area" rows={2} maxLength={200} className={field} aria-invalid={!!errors.address} />
                       {err('address')}
                     </div>
                     <div className="flex gap-2">

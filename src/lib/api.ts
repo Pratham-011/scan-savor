@@ -867,7 +867,7 @@ export interface OrderLine {
 export interface OrderCustomer {
   name: string;
   phone: string;
-  address: { line: string; landmark: string; pincode: string };
+  address: { line: string; landmark: string; pincode: string; location?: { lat: number; lng: number } | null };
 }
 
 export interface OrderPayment {
@@ -939,7 +939,7 @@ export interface OrderingSettings {
 export interface PlaceOrderData {
   type: OrderType;
   tableCode?: string;     // from the table QR; needed for dine-in
-  customer?: { name?: string; phone?: string; address?: { line?: string; landmark?: string; pincode?: string } };
+  customer?: { name?: string; phone?: string; address?: { line?: string; landmark?: string; pincode?: string; location?: { lat: number; lng: number } } };
   items: Array<{ menuItem: string; quantity: number; options?: Record<string, string>; addOns?: string[]; note?: string }>;
   note?: string;
   paymentMethod: PaymentMethod;

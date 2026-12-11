@@ -1187,7 +1187,9 @@ export default function PublicMenu() {
   const isOrderingPaused = orderTypesOpen && orderingSettings?.acceptingOrders === false;
   // An ordering QR whose ordering the restaurant has switched off: the menu still shows, without ordering.
   const isQrOrderingOff = qrChannel !== 'view' && !orderTypesOpen && !!orderingSettings;
-  const [isMyOrdersOpen, setIsMyOrdersOpen] = useState(qrOrderContext.openMyOrders);
+  // "My orders" belongs to the ordering QRs (dine-in, takeaway & delivery); the view-only menu has none.
+  const showMyOrders = qrChannel !== 'view' && !!orderingSettings?.enabled;
+  const [isMyOrdersOpen, setIsMyOrdersOpen] = useState(qrOrderContext.openMyOrders && qrChannel !== 'view');
 
   const orderTypeKey = `oneqr-order-type:${slug || ''}`;
   const [chosenOrderType, setChosenOrderType] = useState<OrderType | null>(() => {
@@ -2804,7 +2806,7 @@ const filteredItems = menuData.menu.filter(item => {
             )}
             {isOrderingPaused ? 'Online ordering is paused right now · ' : ''}
             {isQrOrderingOff ? <span data-testid="qr-ordering-off">Ordering from this QR is switched off right now · </span> : null}
-            {orderingSettings?.enabled ? (
+            {showMyOrders ? (
               <>
                 <button type="button" onClick={() => setIsMyOrdersOpen(true)} className="font-semibold text-[var(--menu-primary)] underline-offset-2 hover:underline" data-testid="my-orders-open">
                   My orders
@@ -3129,7 +3131,7 @@ const filteredItems = menuData.menu.filter(item => {
         />
       )}
 
-      {slug && (
+      {slug && showMyOrders && (
         <MyOrdersSheet
           open={isMyOrdersOpen}
           onOpenChange={setIsMyOrdersOpen}
