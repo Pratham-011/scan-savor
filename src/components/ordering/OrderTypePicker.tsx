@@ -8,12 +8,14 @@ import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/compone
 import type { OrderingSettings, OrderType } from '@/lib/api';
 import { rupees } from '@/lib/orderLabels';
 
-/** Order types the customer can choose. A table QR always means dine-in. */
+/**
+ * Order types the customer can choose. QRs are printed per table, so dine-in needs a table QR
+ * (the table comes from it); takeaway and delivery work from any QR.
+ */
 export const availableOrderTypes = (settings: OrderingSettings | undefined, tableCode: string): OrderType[] => {
   if (!settings?.enabled) return [];
-  if (tableCode) return settings.dineIn?.enabled !== false ? ['dine_in'] : [];
   const t: OrderType[] = [];
-  if (settings.dineIn?.enabled !== false) t.push('dine_in');
+  if (tableCode && settings.dineIn?.enabled !== false) t.push('dine_in');
   if (settings.takeaway?.enabled !== false) t.push('takeaway');
   if (settings.delivery?.enabled) t.push('delivery');
   return t;
@@ -25,8 +27,8 @@ export const ORDER_TYPE_CHOICE: Record<OrderType, { label: string; icon: typeof 
   delivery: { label: 'Delivery', icon: Bike },
 };
 
-export const orderTypeHint = (t: OrderType, settings: OrderingSettings) => {
-  if (t === 'dine_in') return 'Eat here. We serve it at your table.';
+export const orderTypeHint = (t: OrderType, settings: OrderingSettings, tableLabel = '') => {
+  if (t === 'dine_in') return tableLabel ? `Eat here. We serve it at Table ${tableLabel}.` : 'Eat here. We serve it at your table.';
   if (t === 'takeaway') return 'Pick it up at the counter.';
   const fee = Number(settings.delivery?.fee) || 0;
   const min = Number(settings.delivery?.minOrder) || 0;
@@ -42,10 +44,11 @@ interface Props {
   types: OrderType[];
   value: OrderType | null;
   onChoose: (type: OrderType) => void;
+  tableLabel?: string;
   style?: CSSProperties;
 }
 
-export default function OrderTypePicker({ open, onOpenChange, restaurantName, settings, types, value, onChoose, style }: Props) {
+export default function OrderTypePicker({ open, onOpenChange, restaurantName, settings, types, value, onChoose, tableLabel, style }: Props) {
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent className="rounded-t-[28px] border-t border-[var(--menu-border)] bg-[var(--menu-surface)] text-[var(--menu-text)]" style={style} data-testid="order-type-picker">
@@ -73,7 +76,7 @@ export default function OrderTypePicker({ open, onOpenChange, restaurantName, se
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-base font-semibold">{label}</span>
-                    <span className="block text-xs text-[var(--menu-muted)]">{orderTypeHint(t, settings)}</span>
+                    <span className="block text-xs text-[var(--menu-muted)]">{orderTypeHint(t, settings, tableLabel)}</span>
                   </span>
                   <ChevronRight className="h-5 w-5 flex-shrink-0 text-[var(--menu-muted)]" />
                 </button>

@@ -1185,8 +1185,9 @@ export default function PublicMenu() {
     };
   }, []);
 
-  // Ordering is switched on per restaurant (dashboard > Orders > Settings). A table QR means dine-in;
-  // any other QR asks the customer first: dine-in, takeaway or delivery (whichever the restaurant offers).
+  // Ordering is switched on per restaurant (dashboard > Orders > Settings). When the menu opens the customer
+  // is asked: dine-in, takeaway or delivery (whichever the restaurant offers). QRs are printed per table, so
+  // dine-in uses the table from the QR; a menu link without a table offers only takeaway and delivery.
   const orderingSettings = menuData?.restaurant?.ordering;
   const tableCode = qrOrderContext.accessCode;
   const orderTypes = useMemo(() => availableOrderTypes(orderingSettings, tableCode), [orderingSettings, tableCode]);
@@ -1200,9 +1201,7 @@ export default function PublicMenu() {
   });
   const [isOrderTypePickerOpen, setIsOrderTypePickerOpen] = useState(false);
   const orderTypeAsked = useRef(false);
-  const orderType: OrderType | null = tableCode
-    ? (orderTypes.includes('dine_in') ? 'dine_in' : null)
-    : chosenOrderType && orderTypes.includes(chosenOrderType) ? chosenOrderType
+  const orderType: OrderType | null = chosenOrderType && orderTypes.includes(chosenOrderType) ? chosenOrderType
     : orderTypes.length === 1 ? orderTypes[0] : null;
 
   const chooseOrderType = useCallback((t: OrderType) => {
@@ -1211,13 +1210,14 @@ export default function PublicMenu() {
     try { sessionStorage.setItem(orderTypeKey, t); } catch { /* storage not available */ }
   }, [orderTypeKey]);
 
-  // Ask once per visit when the menu opens. The sheet waits behind the restaurant's welcome message, if any.
+  // Ask once per visit when the menu opens (for a table QR, once the table is confirmed).
+  // The sheet waits behind the restaurant's welcome message, if any.
   useEffect(() => {
-    if (orderTypeAsked.current || !isOrderingMenu || tableCode || isTableInvalid) return;
+    if (orderTypeAsked.current || !isOrderingMenu || isTableInvalid || (tableCode && !tableLabel)) return;
     if (orderTypes.length < 2 || (chosenOrderType && orderTypes.includes(chosenOrderType))) return;
     orderTypeAsked.current = true;
     setIsOrderTypePickerOpen(true);
-  }, [isOrderingMenu, tableCode, isTableInvalid, orderTypes, chosenOrderType]);
+  }, [isOrderingMenu, tableCode, tableLabel, isTableInvalid, orderTypes, chosenOrderType]);
   const cartTotal = useMemo(
     () => cartItems.reduce((sum, cartItem) => sum + cartItem.unitPrice * cartItem.quantity, 0),
     [cartItems]
@@ -2776,14 +2776,14 @@ const filteredItems = menuData.menu.filter(item => {
               <p className="text-sm font-semibold text-[var(--menu-text)]">
                 {cartQuantity} item{cartQuantity === 1 ? '' : 's'} in order
               </p>
-              {tableCode ? (
-                <p className="text-xs text-[var(--menu-muted)]">Dine-in · Table {tableLabel || ''}</p>
-              ) : isOrderingMenu && orderTypes.length > 1 ? (
+              {isOrderingMenu && orderTypes.length > 1 ? (
                 <button type="button" onClick={() => setIsOrderTypePickerOpen(true)} className="text-xs text-[var(--menu-muted)] underline-offset-2 hover:underline" data-testid="order-type-change">
-                  {orderType ? ORDER_TYPE_CHOICE[orderType].label : 'Choose dine-in, takeaway or delivery'} · <span className="font-semibold text-[var(--menu-primary)]">Change</span>
+                  {orderType ? `${ORDER_TYPE_CHOICE[orderType].label}${orderType === 'dine_in' && tableLabel ? ` · Table ${tableLabel}` : ''}` : 'Choose how you want your order'} · <span className="font-semibold text-[var(--menu-primary)]">Change</span>
                 </button>
               ) : (
-                <p className="text-xs text-[var(--menu-muted)]">{orderType ? ORDER_TYPE_CHOICE[orderType].label : ''}</p>
+                <p className="text-xs text-[var(--menu-muted)]">
+                  {orderType ? `${ORDER_TYPE_CHOICE[orderType].label}${orderType === 'dine_in' && tableLabel ? ` · Table ${tableLabel}` : ''}` : ''}
+                </p>
               )}
             </div>
             <div className="flex flex-shrink-0 items-center gap-2">
@@ -2799,10 +2799,10 @@ const filteredItems = menuData.menu.filter(item => {
           </div>
         ) : (
           <p className="text-center text-xs text-[var(--menu-muted)]">
-            {isOrderingMenu && !tableCode && orderTypes.length > 1 && (
+            {isOrderingMenu && orderTypes.length > 1 && (
               <>
                 <button type="button" onClick={() => setIsOrderTypePickerOpen(true)} className="font-semibold text-[var(--menu-primary)] underline-offset-2 hover:underline" data-testid="order-type-footer">
-                  {orderType ? `Ordering for ${ORDER_TYPE_CHOICE[orderType].label} · Change` : 'Order dine-in, takeaway or delivery'}
+                  {orderType ? `Ordering for ${ORDER_TYPE_CHOICE[orderType].label} · Change` : 'Choose how you want your order'}
                 </button>
                 {' · '}
               </>
@@ -3123,7 +3123,7 @@ const filteredItems = menuData.menu.filter(item => {
         />
       )}
 
-      {orderingSettings && isOrderingMenu && !tableCode && (
+      {orderingSettings && isOrderingMenu && (
         <OrderTypePicker
           open={isOrderTypePickerOpen && !showMenuOpenPopup && !isCheckoutOpen}
           onOpenChange={setIsOrderTypePickerOpen}
@@ -3132,6 +3132,7 @@ const filteredItems = menuData.menu.filter(item => {
           types={orderTypes}
           value={orderType}
           onChoose={chooseOrderType}
+          tableLabel={tableLabel}
           style={menuThemeStyle}
         />
       )}

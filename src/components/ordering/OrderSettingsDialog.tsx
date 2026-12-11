@@ -105,7 +105,7 @@ export function OrderSettingsDialog({ open, onOpenChange, settings, onSave }: Pr
 
           <div className="py-2">
             <div className="pt-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Order types</div>
-            <Row title="Dine-in" hint="Table QR codes fill in the table. From any other QR the customer types their table number. No order code needed.">
+            <Row title="Dine-in" hint="Offered when the customer scans a table QR; the table comes from the QR. No order code needed.">
               <Switch checked={form.dineIn.enabled} onCheckedChange={(v) => set({ dineIn: { enabled: v } })} />
             </Row>
             <Row title="Takeaway" hint="The customer collects at the counter.">
