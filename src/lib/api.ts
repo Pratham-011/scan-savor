@@ -1015,8 +1015,12 @@ export const orderApi = {
   pushSubscribe: (subscription: PushSubscriptionJSON, device: string) =>
     apiRequest<{ ok: boolean; devices: number }>('/orders/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription, device }) }),
 
-  pushUnsubscribe: (endpoint: string) =>
-    apiRequest<{ ok: boolean }>('/orders/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint }) }),
+  pushUnsubscribe: (endpoint: string, device?: string) =>
+    apiRequest<{ ok: boolean }>('/orders/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint, device }) }),
+
+  /** Reports a problem this device hit while turning alerts on (shown to support, not the customer). */
+  pushLog: (data: { step: string; message: string; device: string }) =>
+    apiRequest<{ ok: boolean }>('/orders/push/log', { method: 'POST', body: JSON.stringify(data) }),
 
   pushDevices: () => apiRequest<{ devices: Array<{ _id: string; device: string; createdAt: string; lastSuccessAt?: string }> }>('/orders/push/devices'),
 

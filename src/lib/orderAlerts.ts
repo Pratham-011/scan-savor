@@ -50,24 +50,51 @@ export const getAlertStatus = async (): Promise<AlertStatus> => {
   return sub ? 'on' : 'off';
 };
 
+/** Runs one step of turning alerts on; if it fails, tells the server which step and why, then rethrows. */
+const step = async <T,>(name: string, run: () => Promise<T>): Promise<T> => {
+  try {
+    return await run();
+  } catch (err) {
+    const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    orderApi.pushLog({ step: name, message, device: deviceLabel() }).catch(() => {});
+    throw new Error(`${message} (${name})`);
+  }
+};
+
+/** Waits for the service worker to be active, without hanging forever. */
+const activeWorker = (reg: ServiceWorkerRegistration) => new Promise<void>((resolve, reject) => {
+  const worker = reg.installing || reg.waiting || reg.active;
+  if (reg.active) return resolve();
+  if (!worker) return reject(new Error('No service worker'));
+  const timer = setTimeout(() => reject(new Error('Service worker did not start')), 15000);
+  worker.addEventListener('statechange', () => {
+    if (worker.state === 'activated') { clearTimeout(timer); resolve(); }
+    if (worker.state === 'redundant') { clearTimeout(timer); reject(new Error('Service worker failed to install')); }
+  });
+});
+
 /** Asks for permission and registers this device. Must be called from a click/tap. */
 export const enableOrderAlerts = async (): Promise<AlertStatus> => {
   if (!pushSupported()) return isIos() && !isStandalone() ? 'needs-home-screen' : 'unsupported';
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') return permission === 'denied' ? 'blocked' : 'off';
+  const permission = await step('permission', () => Notification.requestPermission());
+  if (permission !== 'granted') {
+    orderApi.pushLog({ step: 'permission', message: `Permission ${permission}`, device: deviceLabel() }).catch(() => {});
+    return permission === 'denied' ? 'blocked' : 'off';
+  }
 
-  const reg = await registration();
-  await navigator.serviceWorker.ready;
-  const { publicKey } = await orderApi.pushKey();
-  let sub = await reg.pushManager.getSubscription();
+  const reg = await step('register', () => registration());
+  await step('activate', () => activeWorker(reg));
+  const { publicKey } = await step('key', () => orderApi.pushKey());
+  let sub = await step('existing', () => reg.pushManager.getSubscription());
   // A subscription made with an older key cannot be used: replace it.
   const current = sub?.options?.applicationServerKey;
   if (sub && current && btoa(String.fromCharCode(...new Uint8Array(current))) !== btoa(String.fromCharCode(...keyToBytes(publicKey)))) {
     await sub.unsubscribe();
     sub = null;
   }
-  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyToBytes(publicKey) });
-  await orderApi.pushSubscribe(sub.toJSON(), deviceLabel());
+  if (!sub) sub = await step('subscribe', () => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyToBytes(publicKey) }));
+  const saved = sub;
+  await step('save', () => orderApi.pushSubscribe(saved.toJSON(), deviceLabel()));
   return 'on';
 };
 
@@ -76,7 +103,7 @@ export const disableOrderAlerts = async () => {
   const reg = await navigator.serviceWorker.getRegistration(SW_SCOPE);
   const sub = await reg?.pushManager.getSubscription();
   if (sub) {
-    await orderApi.pushUnsubscribe(sub.endpoint).catch(() => {});
+    await orderApi.pushUnsubscribe(sub.endpoint, deviceLabel()).catch(() => {});
     await sub.unsubscribe();
   }
 };
@@ -88,8 +115,9 @@ export const refreshOrderAlerts = async () => {
     const reg = await navigator.serviceWorker.getRegistration(SW_SCOPE);
     const sub = await reg?.pushManager.getSubscription();
     if (sub) await orderApi.pushSubscribe(sub.toJSON(), deviceLabel());
-  } catch {
-    /* not important enough to bother the owner */
+  } catch (err) {
+    // Not shown to the owner, but recorded so a device that stops getting alerts can be diagnosed.
+    orderApi.pushLog({ step: 'refresh', message: err instanceof Error ? `${err.name}: ${err.message}` : String(err), device: deviceLabel() }).catch(() => {});
   }
 };
 

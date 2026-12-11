@@ -17,12 +17,12 @@ const STATUS_TEXT: Record<AlertStatus, string> = {
 export function OrderAlertsPanel() {
   const { toast } = useToast();
   const [status, setStatus] = useState<AlertStatus | null>(null);
-  const [devices, setDevices] = useState<number | null>(null);
+  const [devices, setDevices] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [soundLocked, setSoundLocked] = useState(isOrderSoundLocked());
 
   const loadDevices = useCallback(() => {
-    orderApi.pushDevices().then((r) => setDevices(r.devices.length)).catch(() => {});
+    orderApi.pushDevices().then((r) => setDevices(r.devices.map((d) => d.device || 'Device'))).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -60,7 +60,11 @@ export function OrderAlertsPanel() {
     setBusy(true);
     try {
       const r = await orderApi.pushTest();
-      toast({ title: r.sent ? `Test sent to ${r.sent} device${r.sent === 1 ? '' : 's'}` : 'No device has alerts turned on yet' });
+      toast({
+        title: r.sent || r.failed ? `Test sent to ${r.sent} device${r.sent === 1 ? '' : 's'}` : 'No device has alerts turned on yet',
+        description: r.failed ? `${r.failed} device${r.failed === 1 ? '' : 's'} could not be reached. Turn alerts off and on again on that device.` : undefined,
+        variant: r.failed ? 'destructive' : undefined,
+      });
       loadDevices();
     } catch (err) {
       toast({ title: 'Could not send a test', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
@@ -83,8 +87,8 @@ export function OrderAlertsPanel() {
             <div className="font-semibold">New order alerts {status === 'on' ? '· on' : ''}</div>
             <p className="max-w-xl text-sm text-muted-foreground">{status ? STATUS_TEXT[status] : 'Checking this device…'}</p>
             {devices !== null && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {devices === 0 ? 'No device gets alerts yet.' : `${devices} device${devices === 1 ? '' : 's'} get alerts.`} Turn them on for each phone or computer you use.
+              <p className="mt-1 text-xs text-muted-foreground" data-testid="alert-devices">
+                {devices.length === 0 ? 'No device gets alerts yet.' : `Getting alerts: ${devices.join(', ')}.`} Turn them on for each phone or computer you use.
               </p>
             )}
           </div>
