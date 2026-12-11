@@ -1059,10 +1059,11 @@
 
 
 import { useEffect, useState, useMemo, useCallback, useRef, type CSSProperties } from 'react';
-import { useParams } from 'react-router-dom';
-import { orderApi, publicMenuApi, tableApi, PublicMenuResponse, PublicMenuItem, type CreateOrderData, type OrderAddOn } from '@/lib/api';
+import { useNavigate, useParams } from 'react-router-dom';
+import { publicMenuApi, tableApi, PublicMenuResponse, PublicMenuItem, type PublicOrder } from '@/lib/api';
+import CheckoutSheet, { type CheckoutLine } from '@/components/ordering/CheckoutSheet';
 import { demoMenuData } from '@/lib/demoData';
-import { MapPin, Phone, Instagram, Leaf, Search, X, Sparkles, Salad, Drumstick, CookingPot, TagIcon, Check, SlidersHorizontal, UtensilsCrossed, Plus, ChevronUp, Minus, ShoppingCart, Trash2, Send } from 'lucide-react';
+import { MapPin, Phone, Instagram, Leaf, Search, X, Sparkles, Salad, Drumstick, CookingPot, TagIcon, Check, SlidersHorizontal, UtensilsCrossed, Plus, ChevronUp, Minus, ShoppingCart, Trash2, ArrowRight } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -1089,12 +1090,17 @@ interface GroupedMainCategory {
   subCategories: GroupedCategory[];
 }
 
+type CartAddOn = { _id: string; name: string; price: number };
+
 interface CartItem {
   id: string;
   item: PublicMenuItem;
   quantity: number;
-  addOns: OrderAddOn[];
+  addOns: CartAddOn[];
   note: string;
+  options: Record<string, string>; // variation group id -> option id
+  optionsLabel: string;            // e.g. "Large · Wheat"
+  unitPrice: number;               // price of one, with options and add-ons (the server recalculates it)
 }
 
 const normalizeImageUrl = (value?: string | null): string | undefined => {
@@ -1104,6 +1110,7 @@ const normalizeImageUrl = (value?: string | null): string | undefined => {
 
 export default function PublicMenu() {
   const { slug } = useParams<{ slug: string }>();
+  const navigate = useNavigate();
   const { toast } = useToast();
   const [menuData, setMenuData] = useState<PublicMenuResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -1141,12 +1148,12 @@ export default function PublicMenu() {
   const [pendingScrollMainCategoryId, setPendingScrollMainCategoryId] = useState<string | null>(null);
   const [pendingScrollAllItems, setPendingScrollAllItems] = useState(false);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
-  const [selectedAddOns, setSelectedAddOns] = useState<OrderAddOn[]>([]);
+  const [selectedAddOns, setSelectedAddOns] = useState<CartAddOn[]>([]);
   const [selectedQuantity, setSelectedQuantity] = useState(1);
   const [selectedNote, setSelectedNote] = useState('');
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [orderNote, setOrderNote] = useState('');
-  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [tableLabel, setTableLabel] = useState('');
 
     const isMobileDevice =
     /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
@@ -1177,15 +1184,19 @@ export default function PublicMenu() {
     };
   }, []);
 
-  const isOrderingMenu = qrOrderContext.isOrdering || menuData?.restaurant?.qrSettings?.mode === 'ordering';
-  const locationType = 'table' as const;
-  const locationIdentifier = qrOrderContext.accessCode;
-  const cartTotal = useMemo(() => {
-    return cartItems.reduce((sum, cartItem) => {
-      const addOnTotal = cartItem.addOns.reduce((addOnSum, addOn) => addOnSum + addOn.price, 0);
-      return sum + (cartItem.item.price + addOnTotal) * cartItem.quantity;
-    }, 0);
-  }, [cartItems]);
+  // Ordering is switched on per restaurant (dashboard > Orders > Settings). A table QR offers dine-in;
+  // any other QR offers takeaway and/or delivery.
+  const orderingSettings = menuData?.restaurant?.ordering;
+  const tableCode = qrOrderContext.accessCode;
+  const orderTypesOpen = !!orderingSettings?.enabled && (tableCode
+    ? orderingSettings.dineIn?.enabled !== false
+    : orderingSettings.takeaway?.enabled !== false || orderingSettings.delivery?.enabled === true);
+  const isOrderingMenu = orderTypesOpen && orderingSettings?.acceptingOrders !== false;
+  const isOrderingPaused = orderTypesOpen && orderingSettings?.acceptingOrders === false;
+  const cartTotal = useMemo(
+    () => cartItems.reduce((sum, cartItem) => sum + cartItem.unitPrice * cartItem.quantity, 0),
+    [cartItems]
+  );
 
   const cartQuantity = useMemo(
     () => cartItems.reduce((sum, cartItem) => sum + cartItem.quantity, 0),
@@ -1199,7 +1210,7 @@ export default function PublicMenu() {
     setSelectedNote('');
   }, []);
 
-  const toggleSelectedAddOn = useCallback((addOn: OrderAddOn) => {
+  const toggleSelectedAddOn = useCallback((addOn: CartAddOn) => {
     setSelectedAddOns(prev =>
       prev.some(existing => existing._id === addOn._id)
         ? prev.filter(existing => existing._id !== addOn._id)
@@ -1210,6 +1221,18 @@ export default function PublicMenu() {
   const addSelectedItemToCart = useCallback(() => {
     if (!selectedItem || selectedItem.isCurrentlyAvailable === false) return;
 
+    // Turn the drawer's choices (keyed for display) into variation-group-id -> option-id for the order.
+    const options: Record<string, string> = {};
+    const labels: string[] = [];
+    (selectedItem.variantGroups || []).forEach((group, gi) => {
+      const chosenKey = variantSelection[groupKey(group, gi)];
+      const option = group.options?.find((opt, oi) => optionKey(opt, oi) === chosenKey);
+      if (group._id && option?._id) options[group._id] = option._id;
+      if (option) labels.push(option.name);
+    });
+    const unitPrice = computeVariantPrice(selectedItem.price, selectedItem.variantGroups, variantSelection)
+      + selectedAddOns.reduce((sum, addOn) => sum + addOn.price, 0);
+
     setCartItems(prev => [
       ...prev,
       {
@@ -1218,18 +1241,21 @@ export default function PublicMenu() {
         quantity: selectedQuantity,
         addOns: selectedAddOns,
         note: selectedNote.trim(),
+        options,
+        optionsLabel: labels.join(' · '),
+        unitPrice,
       },
     ]);
     setSelectedItem(null);
     setIsCartOpen(true);
-  }, [selectedAddOns, selectedItem, selectedNote, selectedQuantity]);
+  }, [selectedAddOns, selectedItem, selectedNote, selectedQuantity, variantSelection]);
 
   const updateCartQuantity = useCallback((cartItemId: string, delta: number) => {
     setCartItems(prev =>
       prev
         .map(cartItem =>
           cartItem.id === cartItemId
-            ? { ...cartItem, quantity: Math.max(1, cartItem.quantity + delta) }
+            ? { ...cartItem, quantity: Math.min(50, Math.max(1, cartItem.quantity + delta)) }
             : cartItem
         )
     );
@@ -1239,52 +1265,20 @@ export default function PublicMenu() {
     setCartItems(prev => prev.filter(cartItem => cartItem.id !== cartItemId));
   }, []);
 
-  const createOrderPayload = useCallback((): CreateOrderData | null => {
-    if (cartItems.length === 0 || !locationIdentifier) return null;
+  const checkoutLines = useMemo<CheckoutLine[]>(() => cartItems.map(cartItem => ({
+    menuItem: cartItem.item._id,
+    quantity: cartItem.quantity,
+    options: cartItem.options,
+    addOns: cartItem.addOns.map(addOn => addOn._id),
+    note: cartItem.note,
+  })), [cartItems]);
 
-    return {
-      locationType,
-      locationIdentifier,
-      items: cartItems.map(cartItem => ({
-        menuItem: cartItem.item._id,
-        name: cartItem.item.name,
-        price: cartItem.item.price,
-        quantity: cartItem.quantity,
-        addOns: cartItem.addOns,
-        note: cartItem.note || undefined,
-      })),
-      note: orderNote.trim() || undefined,
-      subtotal: cartTotal,
-      total: cartTotal,
-    };
-  }, [cartItems, cartTotal, locationIdentifier, locationType, orderNote]);
-
-  const submitOrder = useCallback(async () => {
-    if (!slug || cartItems.length === 0 || !locationIdentifier) return;
-
-    const payload = createOrderPayload();
-    if (!payload) return;
-
-    setIsSubmittingOrder(true);
-    try {
-      await orderApi.createPublic(slug, payload);
-      setCartItems([]);
-      setOrderNote('');
-      setIsCartOpen(false);
-      toast({
-        title: 'Order sent',
-        description: 'Your order has been sent to the restaurant.',
-      });
-    } catch (error) {
-      toast({
-        title: 'Could not send order',
-        description: error instanceof Error ? error.message : 'Please call the restaurant staff and try again.',
-        variant: 'destructive',
-      });
-    } finally {
-      setIsSubmittingOrder(false);
-    }
-  }, [cartItems.length, createOrderPayload, locationIdentifier, slug, toast]);
+  const handleOrderPlaced = useCallback((order: PublicOrder) => {
+    setCartItems([]);
+    setIsCheckoutOpen(false);
+    setIsCartOpen(false);
+    navigate(`/order/${slug}/${order.token}`);
+  }, [navigate, slug]);
 
   const toggleDescription = useCallback((itemId: string) => {
     setExpandedDescriptions(prev => {
@@ -1404,6 +1398,8 @@ export default function PublicMenu() {
           const result = await tableApi.validatePublic(slug, qrOrderContext.accessCode);
           if (!result.valid) {
             setIsTableInvalid(true);
+          } else {
+            setTableLabel(result.label || result.locationIdentifier || '');
           }
         }
       } catch (err) {
@@ -2255,7 +2251,7 @@ const filteredItems = menuData.menu.filter(item => {
 
       </div>
       
-      <div className="pointer-events-none fixed bottom-14 right-1 z-[80] sm:right-6">
+      <div className={cn("pointer-events-none fixed bottom-14 right-1 z-[80] sm:right-6", (isCartOpen || isCheckoutOpen || selectedItem) && "hidden")}>
         <button
           type="button"
           onClick={() => {
@@ -2755,7 +2751,7 @@ const filteredItems = menuData.menu.filter(item => {
               <p className="text-sm font-semibold text-[var(--menu-text)]">
                 {cartQuantity} item{cartQuantity === 1 ? '' : 's'} in order
               </p>
-              <p className="text-xs text-[var(--menu-muted)]">Ordering QR</p>
+              <p className="text-xs text-[var(--menu-muted)]">{tableCode ? `Table ${tableLabel || ''}` : 'Takeaway / delivery'}</p>
             </div>
             <div className="flex flex-shrink-0 items-center gap-2">
               <Button
@@ -2770,7 +2766,7 @@ const filteredItems = menuData.menu.filter(item => {
           </div>
         ) : (
           <p className="text-center text-xs text-[var(--menu-muted)]">
-            Powered by <span className="font-semibold text-[var(--menu-primary)]">oneQr</span>
+            {isOrderingPaused ? 'Online ordering is paused right now · ' : ''}Powered by <span className="font-semibold text-[var(--menu-primary)]">oneQr</span>
           </p>
         )}
       </div>
@@ -2969,7 +2965,7 @@ const filteredItems = menuData.menu.filter(item => {
                           variant="outline"
                           size="icon"
                           className="h-9 w-9 rounded-full border-[var(--menu-border)] bg-[var(--menu-surface)]"
-                          onClick={() => setSelectedQuantity(quantity => quantity + 1)}
+                          onClick={() => setSelectedQuantity(quantity => Math.min(50, quantity + 1))}
                         >
                           <Plus className="h-4 w-4" />
                         </Button>
@@ -2990,7 +2986,7 @@ const filteredItems = menuData.menu.filter(item => {
                       onClick={addSelectedItemToCart}
                     >
                       <ShoppingCart className="mr-2 h-4 w-4" />
-                      Add to order · ₹{(selectedItem.price + selectedAddOns.reduce((sum, addOn) => sum + addOn.price, 0)) * selectedQuantity}
+                      Add to order · {formatPrice((computeVariantPrice(selectedItem.price, selectedItem.variantGroups, variantSelection) + selectedAddOns.reduce((sum, addOn) => sum + addOn.price, 0)) * selectedQuantity)}
                     </Button>
                   </div>
                 )}
@@ -3007,12 +3003,6 @@ const filteredItems = menuData.menu.filter(item => {
         >
           <div className="overflow-y-auto px-4 pb-6 pt-3 sm:px-6">
             <DrawerTitle className="mb-4 font-display text-2xl font-semibold">Your order</DrawerTitle>
-            {!locationIdentifier && (
-              <div className="mb-4 rounded-2xl border border-[#b34b39]/25 bg-[#f8e3df] p-3 text-sm font-medium text-[#9c2f2f]">
-                This QR code does not have an ordering access code. Please scan the restaurant QR again.
-              </div>
-            )}
-
             {cartItems.length === 0 ? (
               <div className="rounded-2xl border border-[var(--menu-border)] bg-[var(--menu-soft)] p-6 text-center text-sm text-[var(--menu-muted)]">
                 No items added yet.
@@ -3020,15 +3010,17 @@ const filteredItems = menuData.menu.filter(item => {
             ) : (
               <div className="space-y-3">
                 {cartItems.map(cartItem => {
-                  const addOnTotal = cartItem.addOns.reduce((sum, addOn) => sum + addOn.price, 0);
-                  const lineTotal = (cartItem.item.price + addOnTotal) * cartItem.quantity;
+                  const lineTotal = cartItem.unitPrice * cartItem.quantity;
 
                   return (
                     <div key={cartItem.id} className="rounded-2xl border border-[var(--menu-border)] bg-[var(--menu-soft)] p-4">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="font-semibold text-[var(--menu-text)]">{cartItem.item.name}</p>
-                          <p className="text-xs text-[var(--menu-muted)]">₹{cartItem.item.price}{cartItem.addOns.length > 0 ? ` + ${cartItem.addOns.map(addOn => `${addOn.name} ₹${addOn.price}`).join(', ')}` : ''}</p>
+                          <p className="text-xs text-[var(--menu-muted)]">
+                            {[cartItem.optionsLabel, ...cartItem.addOns.map(addOn => `+ ${addOn.name}`)].filter(Boolean).join(' · ') || formatPrice(cartItem.unitPrice)}
+                            {(cartItem.optionsLabel || cartItem.addOns.length > 0) ? ` · ${formatPrice(cartItem.unitPrice)} each` : ''}
+                          </p>
                           {cartItem.note && <p className="mt-1 text-xs text-[var(--menu-muted)]">Note: {cartItem.note}</p>}
                         </div>
                         <p className="whitespace-nowrap text-sm font-bold text-[var(--menu-primary)]">₹{lineTotal}</p>
@@ -3052,13 +3044,6 @@ const filteredItems = menuData.menu.filter(item => {
                   );
                 })}
 
-                <Textarea
-                  value={orderNote}
-                  onChange={(event) => setOrderNote(event.target.value)}
-                  placeholder="Add a note for the kitchen"
-                  className="min-h-20 border-[var(--menu-border)] bg-[var(--menu-surface)] text-[var(--menu-text)] placeholder:text-[var(--menu-muted)]"
-                />
-
                 <div className="rounded-2xl border border-[var(--menu-border)] bg-[var(--menu-surface)] p-4">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-[var(--menu-muted)]">Total</span>
@@ -3067,11 +3052,11 @@ const filteredItems = menuData.menu.filter(item => {
                   <Button
                     type="button"
                     className="mt-4 h-12 w-full rounded-full bg-[var(--menu-primary)] text-white hover:bg-[var(--menu-primary)]/90"
-                    disabled={isSubmittingOrder || !locationIdentifier}
-                    onClick={submitOrder}
+                    disabled={!isOrderingMenu}
+                    onClick={() => { setIsCartOpen(false); setIsCheckoutOpen(true); }}
                   >
-                    <Send className="mr-2 h-4 w-4" />
-                    {isSubmittingOrder ? 'Sending order...' : 'Send order'}
+                    Continue to checkout
+                    <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
                 </div>
               </div>
@@ -3079,6 +3064,21 @@ const filteredItems = menuData.menu.filter(item => {
           </div>
         </DrawerContent>
       </Drawer>
+
+      {slug && orderingSettings && (
+        <CheckoutSheet
+          open={isCheckoutOpen}
+          onOpenChange={setIsCheckoutOpen}
+          slug={slug}
+          settings={orderingSettings}
+          tableCode={tableCode}
+          tableLabel={tableLabel}
+          lines={checkoutLines}
+          subtotal={cartTotal}
+          style={menuThemeStyle}
+          onPlaced={handleOrderPlaced}
+        />
+      )}
 
       {/* Fullscreen Image Lightbox */}
       {lightboxImage && (

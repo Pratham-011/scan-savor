@@ -735,6 +735,7 @@ export interface PublicMenuItem {
 
 // Updated restaurant type for public menu (includes qrSlug)
 export interface PublicRestaurant extends Omit<Restaurant, 'slug'> {
+  ordering?: OrderingSettings;
   qrSlug: string;
   foodTypes?: ('jain' | 'veg' | 'non-veg' | 'vegan' | 'half-jain')[];
   locationLink?: string;
@@ -756,115 +757,6 @@ export interface PublicMenuResponse {
   redirectToWhatsapp?: boolean;
   redirectUrl?: string;
 }
-
-export interface OrderAddOn {
-  _id: string;
-  name: string;
-  price: number;
-}
-
-export interface OrderItem {
-  menuItem: string;
-  name: string;
-  price: number;
-  quantity: number;
-  addOns: OrderAddOn[];
-  note?: string;
-  total: number;
-}
-
-export interface CustomerOrder {
-  _id: string;
-  restaurant?: string;
-  restaurantSlug?: string;
-  locationType: 'table';
-  locationIdentifier: string;
-  items: OrderItem[];
-  note?: string;
-  subtotal: number;
-  total: number;
-  status: 'new' | 'accepted' | 'preparing' | 'ready' | 'served' | 'cancelled';
-  createdAt: string;
-  updatedAt?: string;
-}
-
-export interface CreateOrderData {
-  locationType: 'table';
-  locationIdentifier: string;
-  items: Array<{
-    menuItem: string;
-    name: string;
-    price: number;
-    quantity: number;
-    addOns: OrderAddOn[];
-    note?: string;
-  }>;
-  note?: string;
-  subtotal: number;
-  total: number;
-}
-
-const localOrdersKey = 'oneqr-local-orders';
-
-const readLocalOrders = (): CustomerOrder[] => {
-  if (typeof window === 'undefined') return [];
-
-  try {
-    const raw = window.localStorage.getItem(localOrdersKey);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-};
-
-const writeLocalOrders = (orders: CustomerOrder[]) => {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(localOrdersKey, JSON.stringify(orders));
-};
-
-const calculateOrderItems = (items: CreateOrderData['items']): OrderItem[] =>
-  items.map(item => ({
-    ...item,
-    total: (item.price + item.addOns.reduce((sum, addOn) => sum + addOn.price, 0)) * item.quantity,
-  }));
-
-const saveLocalOrder = (slug: string, data: CreateOrderData): CustomerOrder => {
-  const now = new Date().toISOString();
-  const order: CustomerOrder = {
-    _id: `local-${Date.now()}`,
-    restaurantSlug: slug,
-    locationType: data.locationType,
-    locationIdentifier: data.locationIdentifier,
-    items: calculateOrderItems(data.items),
-    note: data.note,
-    subtotal: data.subtotal,
-    total: data.total,
-    status: 'new',
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  writeLocalOrders([order, ...readLocalOrders()]);
-  window.dispatchEvent(new CustomEvent('oneqr-local-order-created', { detail: order }));
-  return order;
-};
-
-const mergeLocalOrders = (orders: CustomerOrder[]) => {
-  const seen = new Set(orders.map(order => order._id));
-  const localOnly = readLocalOrders().filter(order => !seen.has(order._id));
-  return [...localOnly, ...orders].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-};
-
-const updateLocalOrder = (id: string, updater: (order: CustomerOrder) => CustomerOrder) => {
-  const orders = readLocalOrders();
-  const existing = orders.find(order => order._id === id);
-  if (!existing) throw new Error('Order not found');
-
-  const updated = updater(existing);
-  writeLocalOrders(orders.map(order => order._id === id ? updated : order));
-  window.dispatchEvent(new CustomEvent('oneqr-local-order-updated', { detail: updated }));
-  return updated;
-};
 
 // Table API
 // Ordering QR links encode a random access code (not the printed table
@@ -951,116 +843,181 @@ export const buildTableLabelMap = (tables: RestaurantTable[]): Map<string, strin
 export const resolveTableLabel = (labelMap: Map<string, string> | undefined, identifier: string): string =>
   (identifier && labelMap?.get(identifier)) || identifier;
 
+// ---------------------------------------------------------------- Online ordering
+
+export type OrderType = 'dine_in' | 'takeaway' | 'delivery';
+export type OrderStatus = 'placed' | 'accepted' | 'preparing' | 'ready' | 'out_for_delivery' | 'completed' | 'rejected' | 'cancelled';
+export type PaymentMethod = 'cod' | 'online';
+export type PaymentStatus = 'due' | 'pending' | 'claimed' | 'paid' | 'failed';
+
+export interface OrderLine {
+  menuItem?: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  variants: Array<{ group: string; option: string; price: number; pricingType?: string }>;
+  addOns: Array<{ addOn?: string; name: string; price: number }>;
+  note?: string;
+  lineTotal: number;
+}
+
+export interface OrderCustomer {
+  name: string;
+  phone: string;
+  address: { line: string; landmark: string; pincode: string };
+}
+
+export interface OrderPayment {
+  method: PaymentMethod;
+  status: PaymentStatus;
+  upiRef?: string;
+  paidAt?: string;
+}
+
+/** An order as the shop sees it (includes the 4-digit code). */
+export interface ShopOrder {
+  _id: string;
+  number: number;
+  type: OrderType;
+  table?: { id?: string; label?: string };
+  customer: OrderCustomer;
+  items: OrderLine[];
+  note?: string;
+  subtotal: number;
+  deliveryFee: number;
+  total: number;
+  payment: OrderPayment;
+  status: OrderStatus;
+  prepMinutes?: number;
+  reason?: string;
+  otp: string;
+  otpVerifiedAt?: string;
+  history: Array<{ status: OrderStatus; at: string; by?: string }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** An order as the customer's tracking page sees it. */
+export interface PublicOrder {
+  id: string;
+  token: string;
+  number: number;
+  type: OrderType;
+  table: { label: string } | null;
+  customer: OrderCustomer;
+  items: OrderLine[];
+  note?: string;
+  subtotal: number;
+  deliveryFee: number;
+  total: number;
+  payment: OrderPayment;
+  status: OrderStatus;
+  prepMinutes: number | null;
+  reason: string;
+  otp: string;
+  otpVerified: boolean;
+  history: Array<{ status: OrderStatus; at: string; by?: string }>;
+  createdAt: string;
+  updatedAt: string;
+  restaurant?: { name: string; slug: string; phone: string; logo: string; upiId: string; payeeName: string };
+}
+
+export interface OrderingSettings {
+  enabled: boolean;
+  acceptingOrders: boolean;
+  dineIn: { enabled: boolean };
+  takeaway: { enabled: boolean };
+  delivery: { enabled: boolean; fee: number; minOrder: number; areaNote: string };
+  payment: { cod: boolean; online: boolean; upiId: string; payeeName: string };
+  onlineOnlyAbove: number;
+}
+
+export interface PlaceOrderData {
+  type: OrderType;
+  tableCode?: string;
+  customer?: { name?: string; phone?: string; address?: { line?: string; landmark?: string; pincode?: string } };
+  items: Array<{ menuItem: string; quantity: number; options?: Record<string, string>; addOns?: string[]; note?: string }>;
+  note?: string;
+  paymentMethod: PaymentMethod;
+  website?: string; // hidden field: must stay empty (bots fill it in)
+}
+
+/** Error from the ordering API: message is safe to show; field says which input it is about. */
+export class OrderApiError extends Error {
+  field?: string;
+  status: number;
+  constructor(message: string, status: number, field?: string) {
+    super(message);
+    this.name = 'OrderApiError';
+    this.status = status;
+    this.field = field;
+  }
+}
+
+const publicOrderRequest = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
+  let res: Response;
+  try {
+    res = await fetch(`${publicMenuApi.getPublicApiOrigin()}/api/public-menu${path}`, {
+      ...init,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(init.headers || {}) },
+    });
+  } catch {
+    throw new OrderApiError('No internet connection. Please check your network and try again.', 0);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new OrderApiError(data.message || 'Something went wrong. Please try again.', res.status, data.field);
+  return data as T;
+};
+
+/** Customer side: no login. */
+export const publicOrderApi = {
+  place: (slug: string, data: PlaceOrderData) =>
+    publicOrderRequest<{ order: PublicOrder }>(`/${encodeURIComponent(slug)}/orders`, { method: 'POST', body: JSON.stringify(data) }),
+
+  get: async (slug: string, token: string) => {
+    const res = await fetchJsonWithRetry(`${publicMenuApi.getPublicApiOrigin()}/api/public-menu/${encodeURIComponent(slug)}/orders/${encodeURIComponent(token)}`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new OrderApiError(data.message || 'Order not found', res.status);
+    return data as { order: PublicOrder };
+  },
+
+  submitPayment: (slug: string, token: string, upiRef: string) =>
+    publicOrderRequest<{ order: PublicOrder }>(`/${encodeURIComponent(slug)}/orders/${encodeURIComponent(token)}/payment`, { method: 'POST', body: JSON.stringify({ upiRef }) }),
+
+  cancel: (slug: string, token: string) =>
+    publicOrderRequest<{ order: PublicOrder }>(`/${encodeURIComponent(slug)}/orders/${encodeURIComponent(token)}/cancel`, { method: 'POST' }),
+};
+
+/** Shop side: needs the owner's login. */
 export const orderApi = {
-  createPublic: async (slug: string, data: CreateOrderData) => {
-    const endpoint = `${publicMenuApi.getPublicApiOrigin()}/api/public-menu/${slug}/orders`;
+  list: (view: 'active' | 'today' | 'all' = 'active') =>
+    apiRequest<{ orders: ShopOrder[]; serverTime: string }>(`/orders?view=${view}`),
 
-    try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(data),
-      });
+  updateStatus: (id: string, body: { status: OrderStatus; prepMinutes?: number; reason?: string; otp?: string }) =>
+    apiRequest<{ order: ShopOrder }>(`/orders/${id}/status`, { method: 'PATCH', body: JSON.stringify(body) }),
 
-      if (!response.ok) throw new Error('Order endpoint unavailable');
+  markPayment: (id: string, status: 'paid' | 'failed') =>
+    apiRequest<{ order: ShopOrder }>(`/orders/${id}/payment`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 
-      return response.json() as Promise<CustomerOrder>;
-    } catch {
-      return saveLocalOrder(slug, data);
-    }
-  },
+  getSettings: () => apiRequest<{ ordering: OrderingSettings; slug: string }>('/orders/settings'),
 
-  getPublic: async (slug: string, id: string) => {
-    if (id.startsWith('local-')) {
-      const order = readLocalOrders().find(row => row._id === id);
-      if (!order) throw new Error('Order not found');
-      return order;
-    }
+  saveSettings: (settings: Partial<OrderingSettings>) =>
+    apiRequest<{ ordering: OrderingSettings }>('/orders/settings', { method: 'PUT', body: JSON.stringify(settings) }),
 
-    const endpoint = `${publicMenuApi.getPublicApiOrigin()}/api/public-menu/${slug}/orders/${id}`;
-    const response = await fetch(endpoint, { headers: { Accept: 'application/json' } });
-    if (!response.ok) throw new Error('Order not found');
-    return response.json() as Promise<CustomerOrder>;
-  },
+  pushKey: () => apiRequest<{ publicKey: string }>('/orders/push/key'),
 
-  updatePublic: async (slug: string, id: string, data: CreateOrderData) => {
-    if (id.startsWith('local-')) {
-      return updateLocalOrder(id, order => {
-        if (!['new', 'accepted'].includes(order.status)) {
-          throw new Error('This order can no longer be modified');
-        }
+  pushSubscribe: (subscription: PushSubscriptionJSON, device: string) =>
+    apiRequest<{ ok: boolean; devices: number }>('/orders/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription, device }) }),
 
-        const now = new Date().toISOString();
-        return {
-          ...order,
-          locationType: data.locationType,
-          locationIdentifier: data.locationIdentifier,
-          items: calculateOrderItems(data.items),
-          note: data.note,
-          subtotal: data.subtotal,
-          total: data.total,
-          updatedAt: now,
-        };
-      });
-    }
+  pushUnsubscribe: (endpoint: string) =>
+    apiRequest<{ ok: boolean }>('/orders/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint }) }),
 
-    const endpoint = `${publicMenuApi.getPublicApiOrigin()}/api/public-menu/${slug}/orders/${id}`;
-    const response = await fetch(endpoint, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(data),
-    });
+  pushDevices: () => apiRequest<{ devices: Array<{ _id: string; device: string; createdAt: string; lastSuccessAt?: string }> }>('/orders/push/devices'),
 
-    if (!response.ok) throw new Error('This order can no longer be modified');
-    return response.json() as Promise<CustomerOrder>;
-  },
-
-  cancelPublic: async (slug: string, id: string) => {
-    if (id.startsWith('local-')) {
-      return updateLocalOrder(id, order => {
-        if (!['new', 'accepted'].includes(order.status)) {
-          throw new Error('This order can no longer be cancelled');
-        }
-
-        return { ...order, status: 'cancelled', updatedAt: new Date().toISOString() };
-      });
-    }
-
-    const endpoint = `${publicMenuApi.getPublicApiOrigin()}/api/public-menu/${slug}/orders/${id}/cancel`;
-    const response = await fetch(endpoint, { method: 'POST', headers: { Accept: 'application/json' } });
-    if (!response.ok) throw new Error('This order can no longer be cancelled');
-    return response.json() as Promise<CustomerOrder>;
-  },
-
-  getAll: async () => {
-    try {
-      const orders = await apiRequest<CustomerOrder[]>('/orders');
-      return mergeLocalOrders(orders);
-    } catch {
-      return mergeLocalOrders([]);
-    }
-  },
-
-  updateStatus: async (id: string, status: CustomerOrder['status']) => {
-    if (id.startsWith('local-')) {
-      const updated = updateLocalOrder(id, order => ({ ...order, status, updatedAt: new Date().toISOString() }));
-      window.dispatchEvent(new CustomEvent('oneqr-order-status-changed', { detail: updated }));
-      return updated;
-    }
-
-    const updated = await apiRequest<CustomerOrder>(`/orders/${id}/status`, {
-      method: 'PUT',
-      body: JSON.stringify({ status }),
-    });
-    window.dispatchEvent(new CustomEvent('oneqr-order-status-changed', { detail: updated }));
-    return updated;
-  },
+  pushTest: () => apiRequest<{ sent: number; failed: number }>('/orders/push/test', { method: 'POST' }),
 };
 
 // WhatsApp API

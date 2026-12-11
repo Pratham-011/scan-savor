@@ -13,6 +13,7 @@ import Contact from "./pages/Contact";
 import Login from "./pages/auth/Login";
 import Register from "./pages/auth/Register";
 import PublicMenu from "./pages/PublicMenu";
+import OrderTrack from "./pages/OrderTrack";
 import NotFound from "./pages/NotFound";
 
 // Dashboard
@@ -107,6 +108,7 @@ const App = () => (
             <Route path="/register" element={<Register />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/menu/:slug" element={<PublicMenu />} />
+            <Route path="/order/:slug/:token" element={<OrderTrack />} />
 
             {/* Dashboard Routes */}
             <Route path="/dashboard" element={<DashboardLayout />}>

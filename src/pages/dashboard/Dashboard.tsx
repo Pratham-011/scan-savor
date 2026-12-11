@@ -45,7 +45,7 @@ export default function Dashboard() {
           mainCategoryApi.getAll().catch(() => []),
           categoryApi.getAll().catch(() => []),
           menuItemApi.getAll().catch(() => []),
-          orderApi.getAll().catch(() => []),
+          orderApi.list('active').then(res => res.orders).catch(() => []),
         ]);
 
         setRestaurant(rest);
@@ -54,8 +54,8 @@ export default function Dashboard() {
           categories: cats.length,
           menuItems: items.length,
           availableItems: items.filter(i => i.isCurrentlyAvailable).length,
-          newOrders: orders.filter(order => order.status === 'new').length,
-          activeOrders: orders.filter(order => !['served', 'cancelled'].includes(order.status)).length,
+          newOrders: orders.filter(order => order.status === 'placed').length,
+          activeOrders: orders.length,
         });
 
         // Fetch analytics if restaurant exists
@@ -254,7 +254,7 @@ export default function Dashboard() {
           <QuickActionCard
             icon={BellRing}
             title="View Orders"
-            description="Review table orders"
+            description="Dine-in, takeaway and delivery orders"
             href="/dashboard/orders"
           />
           <QuickActionCard

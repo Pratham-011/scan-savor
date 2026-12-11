@@ -1,219 +1,227 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BellRing, CheckCircle2, ChefHat, Clock, RefreshCcw, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BellRing, ChefHat, Clock, IndianRupee, PauseCircle, RefreshCcw, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
-import { orderApi, tableApi, buildTableLabelMap, resolveTableLabel, type CustomerOrder } from '@/lib/api';
+import { orderApi, type OrderingSettings, type ShopOrder } from '@/lib/api';
+import { rupees } from '@/lib/orderLabels';
+import { OrderCard, type StatusUpdate } from '@/components/ordering/OrderCard';
+import { OrderSettingsDialog, withDefaults } from '@/components/ordering/OrderSettingsDialog';
+import { OrderAlertsPanel } from '@/components/ordering/OrderAlertsPanel';
+import { ORDERS_CHANGED_EVENT, ORDERS_LOCAL_CHANGE_EVENT } from '@/lib/orderAlerts';
 
-const statusOptions: CustomerOrder['status'][] = ['new', 'accepted', 'preparing', 'ready', 'served', 'cancelled'];
+type View = 'active' | 'today' | 'all';
 
-const statusLabel: Record<CustomerOrder['status'], string> = {
-  new: 'New',
-  accepted: 'Accepted',
-  preparing: 'Preparing',
-  ready: 'Ready',
-  served: 'Served',
-  cancelled: 'Cancelled',
-};
-
-const statusClass: Record<CustomerOrder['status'], string> = {
-  new: 'bg-amber-500/15 text-amber-600 border-amber-500/30',
-  accepted: 'bg-blue-500/15 text-blue-600 border-blue-500/30',
-  preparing: 'bg-orange-500/15 text-orange-600 border-orange-500/30',
-  ready: 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30',
-  served: 'bg-muted text-muted-foreground border-border',
-  cancelled: 'bg-destructive/15 text-destructive border-destructive/30',
-};
-
-const formatCurrency = (value: number) => `₹${value.toLocaleString('en-IN')}`;
-
-const formatDate = (value: string) =>
-  new Intl.DateTimeFormat('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value));
+const ORDER_OF_STATUS: Record<string, number> = { placed: 0, accepted: 1, preparing: 1, ready: 2, out_for_delivery: 2 };
 
 export default function Orders() {
   const { toast } = useToast();
-  const [orders, setOrders] = useState<CustomerOrder[]>([]);
-  const [tableLabelMap, setTableLabelMap] = useState<Map<string, string>>(new Map());
+  const [view, setView] = useState<View>('active');
+  const [orders, setOrders] = useState<ShopOrder[]>([]);
+  const [settings, setSettings] = useState<OrderingSettings | null>(null);
+  const [slug, setSlug] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const viewRef = useRef(view);
+  viewRef.current = view;
 
-  const loadOrders = useCallback(async () => {
-    setIsRefreshing(true);
+  const loadOrders = useCallback(async (quiet = false) => {
+    if (!quiet) setIsRefreshing(true);
+    const asked = viewRef.current;
     try {
-      const nextOrders = await orderApi.getAll();
-      setOrders(nextOrders);
-    } catch (error) {
-      toast({ title: 'Failed to load orders', variant: 'destructive' });
+      const res = await orderApi.list(asked);
+      if (viewRef.current === asked) setOrders(res.orders);
+    } catch (err) {
+      if (!quiet) toast({ title: 'Could not load orders', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
     } finally {
-      setIsLoading(false);
       setIsRefreshing(false);
+      setIsLoading(false);
     }
   }, [toast]);
 
-  const loadTableLabels = useCallback(() => {
-    tableApi.getAll().then(tables => setTableLabelMap(buildTableLabelMap(tables))).catch(() => {});
+  useEffect(() => {
+    orderApi.getSettings()
+      .then((r) => {
+        setSettings(withDefaults(r.ordering));
+        setSlug(r.slug || '');
+      })
+      .catch(() => setSettings(withDefaults(null)));
   }, []);
 
   useEffect(() => {
-    loadTableLabels();
-  }, [loadTableLabels]);
+    setIsLoading(true);
+    void loadOrders(true);
+  }, [view, loadOrders]);
 
+  // The dashboard layout listens to the server (socket, push, polling) and tells us when to reload.
   useEffect(() => {
-    loadOrders();
-    const interval = window.setInterval(() => loadOrders(), 10000);
-    const handleOrderChange = () => loadOrders();
-
-    window.addEventListener('oneqr-local-order-created', handleOrderChange);
-    window.addEventListener('oneqr-order-status-changed', handleOrderChange);
-
+    const reload = () => { void loadOrders(true); };
+    window.addEventListener(ORDERS_CHANGED_EVENT, reload);
+    const tick = window.setInterval(() => setNow(Date.now()), 30000);
     return () => {
-      window.clearInterval(interval);
-      window.removeEventListener('oneqr-local-order-created', handleOrderChange);
-      window.removeEventListener('oneqr-order-status-changed', handleOrderChange);
+      window.removeEventListener(ORDERS_CHANGED_EVENT, reload);
+      window.clearInterval(tick);
     };
   }, [loadOrders]);
 
-  const summary = useMemo(() => {
-    const active = orders.filter(order => !['served', 'cancelled'].includes(order.status));
-    return {
-      newOrders: orders.filter(order => order.status === 'new').length,
-      activeOrders: active.length,
-      totalSales: orders
-        .filter(order => order.status !== 'cancelled')
-        .reduce((sum, order) => sum + order.total, 0),
-    };
-  }, [orders]);
+  const replaceOrder = (updated: ShopOrder) => {
+    setOrders((current) => {
+      const stillShown = view !== 'active' || !['completed', 'rejected', 'cancelled'].includes(updated.status);
+      return stillShown ? current.map((o) => (o._id === updated._id ? updated : o)) : current.filter((o) => o._id !== updated._id);
+    });
+    window.dispatchEvent(new Event(ORDERS_LOCAL_CHANGE_EVENT)); // stop the ring at once if nothing is waiting
+  };
 
-  const handleStatusChange = async (order: CustomerOrder, status: CustomerOrder['status']) => {
-    const previousOrders = orders;
-    setOrders(current => current.map(row => row._id === order._id ? { ...row, status } : row));
-
+  const handleStatus = async (order: ShopOrder, update: StatusUpdate) => {
     try {
-      const updatedOrder = await orderApi.updateStatus(order._id, status);
-      setOrders(current => current.map(row => row._id === order._id ? updatedOrder : row));
-    } catch {
-      setOrders(previousOrders);
-      toast({ title: 'Could not update order', variant: 'destructive' });
+      const { order: updated } = await orderApi.updateStatus(order._id, update);
+      replaceOrder(updated);
+    } catch (err) {
+      toast({ title: 'Could not update the order', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
+      void loadOrders(true);
+      throw err;
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-10 w-52" />
-        <div className="grid gap-4 md:grid-cols-3">
-          {[1, 2, 3].map(item => <Skeleton key={item} className="h-28 rounded-xl" />)}
-        </div>
-        <Skeleton className="h-96 rounded-xl" />
-      </div>
-    );
-  }
+  const handlePayment = async (order: ShopOrder, status: 'paid' | 'failed') => {
+    try {
+      const { order: updated } = await orderApi.markPayment(order._id, status);
+      replaceOrder(updated);
+    } catch (err) {
+      toast({ title: 'Could not update the payment', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
+    }
+  };
+
+  const saveSettings = async (next: OrderingSettings) => {
+    const r = await orderApi.saveSettings(next);
+    setSettings(withDefaults(r.ordering));
+    toast({ title: 'Order settings saved' });
+  };
+
+  const toggleAccepting = async (accepting: boolean) => {
+    if (!settings) return;
+    try {
+      await saveSettings({ ...settings, acceptingOrders: accepting });
+    } catch (err) {
+      toast({ title: 'Could not change this', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
+    }
+  };
+
+  const sorted = useMemo(() => {
+    if (view !== 'active') return orders;
+    // New orders first, then the ones in the kitchen, then the ones waiting to be handed over; oldest first within each.
+    return [...orders].sort((a, b) => (ORDER_OF_STATUS[a.status] ?? 3) - (ORDER_OF_STATUS[b.status] ?? 3) || a.createdAt.localeCompare(b.createdAt));
+  }, [orders, view]);
+
+  const summary = useMemo(() => {
+    const counted = orders.filter((o) => !['rejected', 'cancelled'].includes(o.status));
+    return {
+      waiting: orders.filter((o) => o.status === 'placed').length,
+      inKitchen: orders.filter((o) => ['accepted', 'preparing', 'ready', 'out_for_delivery'].includes(o.status)).length,
+      sales: counted.filter((o) => o.status === 'completed').reduce((sum, o) => sum + o.total, 0),
+    };
+  }, [orders]);
+
+  const menuLink = slug ? `${window.location.origin}/menu/${slug}` : '';
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold sm:text-3xl">Orders</h1>
-          <p className="text-sm text-muted-foreground">Incoming table orders from ordering QR menus.</p>
+          <p className="text-sm text-muted-foreground">Dine-in, takeaway and delivery orders from your QR menu.</p>
         </div>
-        <Button variant="outline" onClick={() => loadOrders()} disabled={isRefreshing}>
-          <RefreshCcw className={cn('mr-2 h-4 w-4', isRefreshing && 'animate-spin')} />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {settings?.enabled && (
+            <label className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium">
+              <Switch checked={settings.acceptingOrders} onCheckedChange={toggleAccepting} />
+              {settings.acceptingOrders ? 'Accepting orders' : 'Orders paused'}
+            </label>
+          )}
+          <Button variant="outline" onClick={() => setSettingsOpen(true)} disabled={!settings}>
+            <Settings2 className="mr-2 h-4 w-4" /> Order settings
+          </Button>
+          <Button variant="outline" size="icon" onClick={() => loadOrders()} disabled={isRefreshing} aria-label="Refresh">
+            <RefreshCcw className={cn('h-4 w-4', isRefreshing && 'animate-spin')} />
+          </Button>
+        </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <SummaryCard icon={BellRing} label="New Orders" value={summary.newOrders} />
-        <SummaryCard icon={ChefHat} label="Active Orders" value={summary.activeOrders} />
-        <SummaryCard icon={CheckCircle2} label="Sales" value={formatCurrency(summary.totalSales)} />
+      {settings && !settings.enabled && (
+        <div className="glass flex flex-col gap-3 rounded-2xl border border-primary/30 p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="font-semibold">Ordering is off</div>
+            <p className="text-sm text-muted-foreground">Turn it on so customers can order dine-in, takeaway or delivery straight from your QR menu.</p>
+          </div>
+          <Button data-testid="ordering-setup" onClick={() => setSettingsOpen(true)}>Set up ordering</Button>
+        </div>
+      )}
+      {settings?.enabled && !settings.acceptingOrders && (
+        <div className="flex items-center gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+          <PauseCircle className="h-5 w-5 shrink-0 text-amber-600" />
+          Orders are paused. Customers can see the menu but cannot place orders until you switch “Accepting orders” back on.
+        </div>
+      )}
+      {settings?.enabled && menuLink && (
+        <p className="text-xs text-muted-foreground">
+          Customers order from <a className="font-medium text-primary hover:underline" href={menuLink} target="_blank" rel="noreferrer">{menuLink}</a> or any of your table QR codes (table QR codes allow dine-in).
+        </p>
+      )}
+
+      <OrderAlertsPanel />
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <SummaryCard icon={BellRing} label="Waiting to accept" value={summary.waiting} highlight={summary.waiting > 0} />
+        <SummaryCard icon={ChefHat} label="In progress" value={summary.inKitchen} />
+        <SummaryCard icon={IndianRupee} label={view === 'active' ? 'Completed (shown)' : 'Completed sales'} value={rupees(summary.sales)} />
       </div>
 
-      {orders.length === 0 ? (
-        <div className="glass rounded-xl p-10 text-center">
+      <Tabs value={view} onValueChange={(v) => setView(v as View)}>
+        <TabsList>
+          <TabsTrigger value="active">Active</TabsTrigger>
+          <TabsTrigger value="today">Today</TabsTrigger>
+          <TabsTrigger value="all">All</TabsTrigger>
+        </TabsList>
+      </Tabs>
+
+      {isLoading ? (
+        <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+          {[1, 2, 3].map((i) => <Skeleton key={i} className="h-72 rounded-2xl" />)}
+        </div>
+      ) : sorted.length === 0 ? (
+        <div className="glass rounded-2xl p-10 text-center">
           <Clock className="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
-          <p className="font-medium">No orders yet</p>
-          <p className="mt-1 text-sm text-muted-foreground">Orders will appear here as soon as customers submit them.</p>
+          <h2 className="font-semibold">{view === 'active' ? 'No open orders' : 'No orders here yet'}</h2>
+          <p className="text-sm text-muted-foreground">New orders appear here straight away and this page rings until you accept them.</p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {orders.map(order => (
-            <div key={order._id} className="glass rounded-xl p-4 sm:p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-semibold">
-                      Table {resolveTableLabel(tableLabelMap, order.locationIdentifier)}
-                    </h2>
-                    <Badge variant="outline" className={statusClass[order.status]}>{statusLabel[order.status]}</Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground">{formatDate(order.createdAt)} · Order #{order._id.slice(-6)}</p>
-                </div>
-                <p className="text-2xl font-bold text-primary">{formatCurrency(order.total)}</p>
-              </div>
-
-              <div className="mt-4 space-y-3">
-                {order.items.map((item, index) => (
-                  <div key={`${order._id}-${item.menuItem}-${index}`} className="rounded-lg bg-secondary/40 p-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="font-medium">{item.quantity} x {item.name}</p>
-                        {item.addOns.length > 0 && (
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            Add-ons: {item.addOns.map(addOn => `${addOn.name} ${formatCurrency(addOn.price)}`).join(', ')}
-                          </p>
-                        )}
-                        {item.note && <p className="mt-1 text-xs text-muted-foreground">Note: {item.note}</p>}
-                      </div>
-                      <p className="whitespace-nowrap text-sm font-semibold">{formatCurrency(item.total)}</p>
-                    </div>
-                  </div>
-                ))}
-                {order.note && (
-                  <div className="rounded-lg border border-border/70 p-3 text-sm">
-                    <span className="font-medium">Kitchen note:</span> {order.note}
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-4 flex flex-wrap gap-2">
-                {statusOptions.map(status => (
-                  <Button
-                    key={status}
-                    type="button"
-                    variant={order.status === status ? 'default' : 'outline'}
-                    size="sm"
-                    onClick={() => handleStatusChange(order, status)}
-                  >
-                    {status === 'cancelled' && <XCircle className="mr-1 h-3.5 w-3.5" />}
-                    {statusLabel[status]}
-                  </Button>
-                ))}
-              </div>
-            </div>
+        <div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+          {sorted.map((order) => (
+            <OrderCard key={order._id} order={order} now={now} onStatus={handleStatus} onPayment={handlePayment} />
           ))}
         </div>
       )}
+
+      {settings && <OrderSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} onSave={saveSettings} />}
     </div>
   );
 }
 
-function SummaryCard({ icon: Icon, label, value }: { icon: any; label: string; value: number | string }) {
+function SummaryCard({ icon: Icon, label, value, highlight }: { icon: typeof BellRing; label: string; value: string | number; highlight?: boolean }) {
   return (
-    <div className="glass rounded-xl p-5">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <p className="text-sm text-muted-foreground">{label}</p>
-          <p className="mt-1 text-2xl font-bold">{value}</p>
+    <div className={cn('glass rounded-2xl p-4', highlight && 'ring-2 ring-amber-500')}>
+      <div className="flex items-center gap-3">
+        <div className={cn('rounded-xl p-2', highlight ? 'bg-amber-500/15 text-amber-600' : 'bg-primary/10 text-primary')}>
+          <Icon className="h-5 w-5" />
         </div>
-        <div className="rounded-lg bg-primary/10 p-3">
-          <Icon className="h-5 w-5 text-primary" />
+        <div>
+          <div className="text-xs text-muted-foreground">{label}</div>
+          <div className="text-xl font-bold">{value}</div>
         </div>
       </div>
     </div>
