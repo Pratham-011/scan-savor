@@ -1426,7 +1426,8 @@ export default function PublicMenu() {
         }
       } catch (err) {
         console.error('Failed to load menu:', err);
-        setError('Menu not found or unavailable');
+        const paused = (err as { paused?: boolean })?.paused;
+        setError(paused ? (err as Error).message : 'Menu not found or unavailable');
       } finally {
         setIsLoading(false);
       }
