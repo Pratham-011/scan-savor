@@ -421,6 +421,11 @@ export const publicMenuApi = {
 
 
 
+    if (res.status === 423) {
+      // Paused from the admin panel: show the server's "temporarily unavailable" message.
+      const body = await res.json().catch(() => ({})) as { message?: string };
+      throw Object.assign(new Error(body.message || 'This menu is temporarily unavailable.'), { paused: true });
+    }
     if (!res.ok) throw new Error('Menu not found');
 
     const data = await res.json() as PublicMenuResponse;
